@@ -10,10 +10,26 @@ func TestTemplateRoundTripPreservesSignatureAuth(t *testing.T) {
 	t.Parallel()
 
 	template := NewTemplate()
+	template.ID = "test-template"
+	template.Name = "Test Template"
 	template.RequireSignatureAuth = true
 	encoded, err := json.Marshal(template)
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]json.RawMessage{
+		"id":                     json.RawMessage(`"test-template"`),
+		"name":                   json.RawMessage(`"Test Template"`),
+		"content":                json.RawMessage(`{"steps":{}}`),
+		"require_signature_auth": json.RawMessage(`1`),
+	}
+	if !reflect.DeepEqual(fields, want) {
+		t.Errorf("unexpected template JSON: %s", encoded)
 	}
 
 	var decoded Template
