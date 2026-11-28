@@ -146,6 +146,19 @@ func (template *Template) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// MarshalJSON encodes the template using the API's integer signature-auth flag.
+func (template Template) MarshalJSON() ([]byte, error) {
+	internal := templateInternal{
+		ID:      template.ID,
+		Name:    template.Name,
+		Content: template.Content,
+	}
+	if template.RequireSignatureAuth {
+		internal.RequireSignatureAuth = 1
+	}
+	return json.Marshal(internal)
+}
+
 // CreateTemplate will save the provided template struct as a new template
 // and return the ID of the new template.
 func (client *Client) CreateTemplate(ctx context.Context, template Template) (string, error) {

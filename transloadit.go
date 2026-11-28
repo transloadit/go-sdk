@@ -4,6 +4,7 @@ package transloadit
 import (
 	"context"
 	"crypto/hmac"
+	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
@@ -64,7 +65,8 @@ type authListOptions struct {
 	*ListOptions
 
 	// For internal use only!
-	Auth authParams `json:"auth"`
+	Auth  authParams `json:"auth"`
+	Nonce string     `json:"nonce"`
 }
 
 // RequestError represents an error returned by the Transloadit API alongside
@@ -199,12 +201,18 @@ func (client *Client) request(ctx context.Context, method string, path string, c
 func (client *Client) listRequest(ctx context.Context, path string, listOptions *ListOptions, result interface{}) error {
 	uri := client.config.Endpoint + "/" + path
 
+	// Identical list filters and expiry would otherwise reuse the same signature.
+	var nonce [16]byte
+	if _, err := cryptorand.Read(nonce[:]); err != nil {
+		return fmt.Errorf("unable to create list request nonce: %w", err)
+	}
 	options := authListOptions{
 		ListOptions: listOptions,
 		Auth: authParams{
 			Key:     client.config.AuthKey,
 			Expires: getExpireString(),
 		},
+		Nonce: hex.EncodeToString(nonce[:]),
 	}
 
 	b, err := json.Marshal(options)

@@ -6,6 +6,53 @@ import (
 	"testing"
 )
 
+func TestTemplateRoundTripPreservesSignatureAuth(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		enabled bool
+		flag    json.RawMessage
+	}{
+		{name: "enabled", enabled: true, flag: json.RawMessage(`1`)},
+		{name: "disabled", enabled: false, flag: json.RawMessage(`0`)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			template := NewTemplate()
+			template.ID = "test-template"
+			template.Name = "Test Template"
+			template.RequireSignatureAuth = tt.enabled
+			encoded, err := json.Marshal(template)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(encoded, &fields); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]json.RawMessage{
+				"id":                     json.RawMessage(`"test-template"`),
+				"name":                   json.RawMessage(`"Test Template"`),
+				"content":                json.RawMessage(`{"steps":{}}`),
+				"require_signature_auth": tt.flag,
+			}
+			if !reflect.DeepEqual(fields, want) {
+				t.Errorf("unexpected template JSON: %s", encoded)
+			}
+
+			var decoded Template
+			if err := json.Unmarshal(encoded, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if decoded.RequireSignatureAuth != tt.enabled {
+				t.Errorf("signature authentication after JSON round trip = %t, want %t", decoded.RequireSignatureAuth, tt.enabled)
+			}
+		})
+	}
+}
+
 func TestTemplate(t *testing.T) {
 	t.Parallel()
 
