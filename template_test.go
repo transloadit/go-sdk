@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestTemplateRoundTripPreservesSignatureAuth(t *testing.T) {
+	t.Parallel()
+
+	template := NewTemplate()
+	template.RequireSignatureAuth = true
+	encoded, err := json.Marshal(template)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var decoded Template
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.RequireSignatureAuth {
+		t.Fatal("JSON round trip disabled signature authentication")
+	}
+}
+
 func TestTemplate(t *testing.T) {
 	t.Parallel()
 
