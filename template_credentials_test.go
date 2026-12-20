@@ -97,7 +97,59 @@ func checkTemplateCredential(t *testing.T, cred TemplateCredential, templateCred
 	if cred.Type != expectedType {
 		t.Error("wrong templateCredentialPost type")
 	}
-	if !reflect.DeepEqual(cred.Content, expected) {
-		t.Errorf("Different in content expected=%+v . In response : %+v", expected, cred.Content)
+	if !templateCredentialContentMatches(expectedType, expected, cred.Content) {
+		t.Error("wrong templateCredentialPost content")
+	}
+}
+
+func templateCredentialContentMatches(expectedType string, expected, actual map[string]interface{}) bool {
+	secret, _ := expected["secret"].(string)
+	if expectedType == "s3" && secret != "" {
+		expected = copyCredentialContent(expected)
+		expected["secret"] = "********"
+	}
+	return reflect.DeepEqual(actual, expected)
+}
+
+func copyCredentialContent(src map[string]interface{}) map[string]interface{} {
+	dst := make(map[string]interface{}, len(src))
+	for key, value := range src {
+		dst[key] = value
+	}
+	return dst
+}
+
+func TestTemplateCredentialContentMatches(t *testing.T) {
+	type content = map[string]interface{}
+	posted := content{"key": "fake-key", "secret": "fake-secret"}
+	masked := content{"key": "fake-key", "secret": "********"}
+	tests := []struct {
+		name, kind       string
+		expected, actual content
+		want             bool
+	}{
+		{"masked", "s3", posted, masked, true},
+		{"plaintext", "s3", posted, posted, false},
+		{"short mask", "s3", posted, content{"key": "fake-key", "secret": "*******"}, false},
+		{"long mask", "s3", posted, content{"key": "fake-key", "secret": "*********"}, false},
+		{"wrong key", "s3", posted, content{"key": "other", "secret": "********"}, false},
+		{"missing key", "s3", posted, content{"secret": "********"}, false},
+		{"missing secret", "s3", posted, content{"key": "fake-key"}, false},
+		{"extra field", "s3", posted, content{"key": "fake-key", "secret": "********", "extra": true}, false},
+		{"empty secret", "s3", content{"secret": ""}, content{"secret": ""}, true},
+		{"no secret", "s3", content{}, content{}, true},
+		{"other type", "ftp", posted, posted, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			expected := copyCredentialContent(tt.expected)
+			actual := copyCredentialContent(tt.actual)
+			if got := templateCredentialContentMatches(tt.kind, expected, actual); got != tt.want {
+				t.Errorf("content match = %t, want %t", got, tt.want)
+			}
+			if !reflect.DeepEqual(expected, tt.expected) || !reflect.DeepEqual(actual, tt.actual) {
+				t.Error("comparison mutated input")
+			}
+		})
 	}
 }
