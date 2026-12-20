@@ -134,6 +134,24 @@ type AssemblyInfo struct {
 	ClientAgent   string
 	ClientIp      string
 	ClientReferer string
+
+	// Warnings is omitted from JSON when nil or empty.
+	Warnings []AssemblyWarning `json:"warnings,omitempty"`
+}
+
+// AssemblyWarning describes a notice or warning about an Assembly.
+// Level and Code may gain new values. Use Code to identify warnings
+// without parsing Message. For empty or unknown codes, display Message.
+type AssemblyWarning struct {
+	Level   string `json:"level"`
+	Code    string `json:"code,omitempty"`
+	Message string `json:"msg"`
+
+	// MediaTrimDurationSeconds is the plan limit in positive whole seconds.
+	// Older notices omit it. A float64 reads 60, 60.0 and 6e1 equally and
+	// represents every integer in the API's safe range exactly.
+	MediaTrimDurationSeconds *float64        `json:"media_trim_duration_seconds,omitempty"`
+	Action                   json.RawMessage `json:"action,omitempty"`
 }
 
 // FileInfo contains details about a file which was either uploaded or is the
