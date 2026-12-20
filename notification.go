@@ -34,9 +34,57 @@ type Notification struct {
 }
 
 // NotificationStatus holds the Assembly fields from a verified notification.
-// Read Uploads, Results and ParentAssemblyStatus directly from this type.
 type NotificationStatus struct {
-	AssemblyInfo
+	Ok      string `json:"ok"`
+	Error   string `json:"error"`
+	Message string `json:"message"`
+
+	AssemblyID             string                 `json:"assembly_id"`
+	ParentID               string                 `json:"parent_id"`
+	AssemblyURL            string                 `json:"assembly_url"`
+	AssemblySSLURL         string                 `json:"assembly_ssl_url"`
+	Region                 string                 `json:"region,omitempty"`
+	UpdateStreamURL        string                 `json:"update_stream_url,omitempty"`
+	WebSocketURL           string                 `json:"websocket_url,omitempty"`
+	BytesReceived          int                    `json:"bytes_received"`
+	BytesExpected          Integer                `json:"bytes_expected"`
+	StartDate              string                 `json:"start_date"`
+	IsInfinite             bool                   `json:"is_infinite"`
+	HasDupeJobs            bool                   `json:"has_dupe_jobs"`
+	UploadDuration         float32                `json:"upload_duration"`
+	NotifyURL              string                 `json:"notify_url"`
+	NotifyStart            string                 `json:"notify_start"`
+	NotifyStatus           string                 `json:"notify_status"`
+	NotifyDuation          float32                `json:"notify_duration"`
+	LastJobCompleted       string                 `json:"last_job_completed"`
+	ExecutionDuration      float32                `json:"execution_duration"`
+	ExecutionStart         string                 `json:"execution_start"`
+	Created                string                 `json:"created"`
+	Files                  string                 `json:"files"`
+	Fields                 map[string]interface{} `json:"fields"`
+	BytesUsage             int                    `json:"bytes_usage"`
+	FilesToStoreOnS3       int                    `json:"files_to_store_on_s3"`
+	QueuedFilesToStoreOnS3 int                    `json:"queued_files_to_store_on_s3"`
+	ExecutingJobs          []string               `json:"executing_jobs"`
+	StartedJobs            []string               `json:"started_jobs"`
+	Params                 string                 `json:"params"`
+
+	// Optional diagnostics. Reason can be any JSON value and Cmd can be
+	// a string or an array of arguments. A nil ExitCode means unknown.
+	BuildID      string          `json:"build_id,omitempty"`
+	Step         string          `json:"step,omitempty"`
+	PreviousStep string          `json:"previousStep,omitempty"`
+	Reason       json.RawMessage `json:"reason,omitempty"`
+	Cmd          json.RawMessage `json:"cmd,omitempty"`
+	Stdout       string          `json:"stdout,omitempty"`
+	Stderr       string          `json:"stderr,omitempty"`
+	ExitCode     *float64        `json:"exitCode,omitempty"`
+	ExitSignal   string          `json:"exitSignal,omitempty"`
+
+	ClientAgent   string
+	ClientIp      string
+	ClientReferer string
+
 	ParentAssemblyStatus *NotificationStatus            `json:"parent_assembly_status"`
 	Uploads              []*NotificationFile            `json:"uploads"`
 	Results              map[string][]*NotificationFile `json:"results"`
@@ -46,7 +94,22 @@ type NotificationStatus struct {
 // an array, preserving null entries as nil. A non-nil OriginalIDs takes
 // precedence when marshaling. A nil Cost means unknown.
 type NotificationFile struct {
-	FileInfo
+	ID               string                 `json:"id"`
+	Name             string                 `json:"name"`
+	Basename         string                 `json:"basename"`
+	Ext              string                 `json:"ext"`
+	Size             int                    `json:"size"`
+	Mime             string                 `json:"mime"`
+	Type             string                 `json:"type"`
+	Field            string                 `json:"field"`
+	Md5Hash          string                 `json:"md5hash"`
+	OriginalMd5Hash  string                 `json:"original_md5hash"`
+	OriginalID       string                 `json:"original_id"`
+	OriginalBasename string                 `json:"original_basename"`
+	URL              string                 `json:"url"`
+	SSLURL           string                 `json:"ssl_url"`
+	Meta             map[string]interface{} `json:"meta"`
+
 	OriginalIDs []*string `json:"-"`
 	Cost        *float64  `json:"cost"`
 }
