@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"io/ioutil"
 	"math/rand"
@@ -101,6 +102,12 @@ func NewClient(config Config) Client {
 	return client
 }
 
+func (client *Client) hexHMAC(newHash func() hash.Hash, data []byte) string {
+	mac := hmac.New(newHash, []byte(client.config.AuthSecret))
+	mac.Write(data)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func (client *Client) sign(params map[string]interface{}) (string, string, error) {
 	params["auth"] = authParams{
 		Key:     client.config.AuthKey,
@@ -114,9 +121,7 @@ func (client *Client) sign(params map[string]interface{}) (string, string, error
 		return "", "", fmt.Errorf("unable to create signature: %s", err)
 	}
 
-	hash := hmac.New(sha512.New384, []byte(client.config.AuthSecret))
-	hash.Write(contentToSign)
-	signature := "sha384:" + hex.EncodeToString(hash.Sum(nil))
+	signature := "sha384:" + client.hexHMAC(sha512.New384, contentToSign)
 
 	return string(contentToSign), signature, nil
 }
@@ -148,7 +153,6 @@ func (client *Client) doRequest(req *http.Request, result interface{}) error {
 
 	if result != nil {
 		if err := json.Unmarshal(body, result); err != nil {
-			fmt.Println(string(body))
 			return fmt.Errorf("failed unmarshal http request: %s", err)
 		}
 	}
@@ -220,11 +224,8 @@ func (client *Client) listRequest(ctx context.Context, path string, listOptions 
 		return fmt.Errorf("unable to create signature: %s", err)
 	}
 
-	hash := hmac.New(sha512.New384, []byte(client.config.AuthSecret))
-	hash.Write(b)
-
 	params := string(b)
-	signature := "sha384:" + hex.EncodeToString(hash.Sum(nil))
+	signature := "sha384:" + client.hexHMAC(sha512.New384, b)
 
 	v := url.Values{}
 	v.Set("params", params)
@@ -302,9 +303,7 @@ func (client *Client) CreateSignedSmartCDNUrl(opts SignedSmartCDNUrlOptions) str
 	stringToSign := fmt.Sprintf("%s/%s/%s?%s", workspaceSlug, templateSlug, inputField, queryString)
 
 	// Smart CDN signatures intentionally remain SHA-256; API request signatures use SHA-384.
-	hash := hmac.New(sha256.New, []byte(client.config.AuthSecret))
-	hash.Write([]byte(stringToSign))
-	signature := url.QueryEscape("sha256:" + hex.EncodeToString(hash.Sum(nil)))
+	signature := url.QueryEscape("sha256:" + client.hexHMAC(sha256.New, []byte(stringToSign)))
 
 	signedURL := fmt.Sprintf("https://%s.tlcdn.com/%s/%s?%s&sig=%s",
 		workspaceSlug, templateSlug, inputField, queryString, signature)

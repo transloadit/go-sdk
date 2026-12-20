@@ -2,6 +2,7 @@ package transloadit
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -86,6 +87,9 @@ type AssemblyInfo struct {
 	ParentID               string                 `json:"parent_id"`
 	AssemblyURL            string                 `json:"assembly_url"`
 	AssemblySSLURL         string                 `json:"assembly_ssl_url"`
+	Region                 string                 `json:"region,omitempty"`
+	UpdateStreamURL        string                 `json:"update_stream_url,omitempty"`
+	WebSocketURL           string                 `json:"websocket_url,omitempty"`
 	BytesReceived          int                    `json:"bytes_received"`
 	BytesExpected          Integer                `json:"bytes_expected"`
 	StartDate              string                 `json:"start_date"`
@@ -111,6 +115,18 @@ type AssemblyInfo struct {
 	Uploads                []*FileInfo            `json:"uploads"`
 	Results                map[string][]*FileInfo `json:"results"`
 	Params                 string                 `json:"params"`
+
+	// Optional diagnostics. Reason can be any JSON value and Cmd can be
+	// a string or an array of arguments. A nil ExitCode means unknown.
+	BuildID      string          `json:"build_id,omitempty"`
+	Step         string          `json:"step,omitempty"`
+	PreviousStep string          `json:"previousStep,omitempty"`
+	Reason       json.RawMessage `json:"reason,omitempty"`
+	Cmd          json.RawMessage `json:"cmd,omitempty"`
+	Stdout       string          `json:"stdout,omitempty"`
+	Stderr       string          `json:"stderr,omitempty"`
+	ExitCode     *float64        `json:"exitCode,omitempty"`
+	ExitSignal   string          `json:"exitSignal,omitempty"`
 
 	// Since 7 March 2018, the user agent, IP and referer are no longer
 	// stored by Transloadit (see https://transloadit.com/blog/2018/03/gdpr/)

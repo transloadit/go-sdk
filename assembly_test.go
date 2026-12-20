@@ -9,6 +9,60 @@ import (
 
 var assemblyURL string
 
+func TestAssemblyInfoStatus(t *testing.T) {
+	const status = `{
+		"error":"USER_COMMAND_ERROR", "region":"eu-west-1",
+		"update_stream_url":"https://example.test/events", "websocket_url":"https://example.test/ws",
+		"build_id":"build-1", "step":"encode", "previousStep":"upload",
+		"reason":{"detail":"failed"}, "cmd":["encode",2],
+		"stdout":"output", "stderr":"diagnostic", "exitCode":0, "exitSignal":null
+	}`
+	var info AssemblyInfo
+	if err := json.Unmarshal([]byte(status), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.Region != "eu-west-1" || info.UpdateStreamURL != "https://example.test/events" || info.WebSocketURL != "https://example.test/ws" {
+		t.Error("missing region or stream URLs")
+	}
+	if info.BuildID != "build-1" || info.Step != "encode" || info.PreviousStep != "upload" ||
+		string(info.Reason) != `{"detail":"failed"}` || string(info.Cmd) != `["encode",2]` ||
+		info.Stdout != "output" || info.Stderr != "diagnostic" || info.ExitCode == nil || *info.ExitCode != 0 {
+		t.Error("incorrect command diagnostics")
+	}
+	const stopped = `{"exitCode":null,"exitSignal":"SIGTERM","cmd":"encode","reason":"stopped"}`
+	if err := json.Unmarshal([]byte(stopped), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.ExitCode != nil || info.ExitSignal != "SIGTERM" || string(info.Cmd) != `"encode"` || string(info.Reason) != `"stopped"` {
+		t.Error("incorrect diagnostics for termination by signal")
+	}
+}
+
+func TestAssemblyInfoLegacyKeys(t *testing.T) {
+	var info AssemblyInfo
+	if err := json.Unmarshal([]byte(`{"client_agent":null,"client_ip":null,"client_referer":null}`), &info); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"ClientAgent", "ClientIp", "ClientReferer"} {
+		if string(fields[key]) != `""` {
+			t.Errorf("legacy key %s changed", key)
+		}
+	}
+	for _, key := range []string{"client_agent", "client_ip", "client_referer", "exitCode"} {
+		if _, ok := fields[key]; ok {
+			t.Errorf("unexpected key %s", key)
+		}
+	}
+}
+
 func TestStartAssembly_Success(t *testing.T) {
 	client := setup(t)
 	assembly := NewAssembly()
