@@ -88,6 +88,9 @@ type NotificationStatus struct {
 	ParentAssemblyStatus *NotificationStatus            `json:"parent_assembly_status"`
 	Uploads              []*NotificationFile            `json:"uploads"`
 	Results              map[string][]*NotificationFile `json:"results"`
+
+	// Warnings is omitted from JSON when nil or empty.
+	Warnings []AssemblyWarning `json:"warnings,omitempty"`
 }
 
 // NotificationFile uses OriginalID for a single source and OriginalIDs for
