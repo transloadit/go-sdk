@@ -8,6 +8,12 @@ test-package:
 
 test: test-package test-examples
 
+api-coverage:
+	go test -v -count=1 -timeout 60s -tags apicoverage -run '^TestAPICoverage$$' .
+
+update-api-coverage:
+	go test -v -count=1 -timeout 60s -tags apicoverage -run '^TestAPICoverage$$' . -update
+
 release:
 	#$(MAKE) build
 	$(MAKE) test
@@ -18,7 +24,9 @@ release:
 	git push --tags || true
 
 .PHONY: \
+	api-coverage \
 	release \
 	test \
 	test-package \
-	test-examples
+	test-examples \
+	update-api-coverage

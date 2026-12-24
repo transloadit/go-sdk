@@ -1,0 +1,55 @@
+missing api2.add-dam-portal-files
+missing api2.assembly-stats
+missing api2.bulk-delete-dam-assets
+missing api2.bulk-move-dam-assets
+missing api2.create-auth-key
+missing api2.create-dam-portal
+missing api2.create-dam-portal-link
+missing api2.delete-auth-key
+missing api2.delete-dam-asset
+missing api2.delete-dam-portal
+missing api2.get-bill
+missing api2.get-dam-asset
+missing api2.get-dam-portal
+missing api2.list-assembly-notifications
+missing api2.list-audit-log
+missing api2.list-auth-key-scopes
+missing api2.list-auth-keys
+missing api2.list-dam-assets
+missing api2.list-dam-folders
+missing api2.list-dam-portal-links
+missing api2.list-dam-portals
+missing api2.list-priority-job-slots
+missing api2.list-template-credential-types
+missing api2.list-template-cron-runs
+missing api2.move-dam-asset
+missing api2.move-dam-entry
+missing api2.priority-job-slot-stats
+missing api2.replace-assembly
+missing api2.revoke-dam-portal-link
+missing api2.show-auth-key-secret
+missing api2.update-auth-key
+missing api2.update-dam-portal
+resumable tusd.create-upload
+resumable tusd.delete-upload
+resumable tusd.download-upload
+resumable tusd.get-upload-offset
+resumable tusd.options
+resumable tusd.patch-upload
+supported api2.cancel-assembly <- Client.CancelAssembly
+supported api2.create-assembly <- Client.StartAssembly
+supported api2.create-template <- Client.CreateTemplate
+supported api2.create-template-credential <- Client.CreateTemplateCredential
+supported api2.delete-template <- Client.DeleteTemplate
+supported api2.delete-template-credential <- Client.DeleteTemplateCredential
+supported api2.get-assembly <- Client.GetAssembly, Client.WaitForAssembly
+supported api2.get-template <- Client.GetTemplate
+supported api2.get-template-credential <- Client.GetTemplateCredential
+supported api2.issue-bearer-token <- Client.CreateBearerToken
+supported api2.list-assemblies <- Client.ListAssemblies
+supported api2.list-template-credentials <- Client.ListTemplateCredential
+supported api2.list-templates <- Client.ListTemplates
+supported api2.replay-assembly <- Client.StartAssemblyReplay
+supported api2.replay-assembly-notification <- Client.ReplayNotification
+supported api2.update-template <- Client.UpdateTemplate
+supported api2.update-template-credential <- Client.UpdateTemplateCredential

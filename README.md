@@ -77,6 +77,10 @@ For fully working examples on how to use templates, non-blocking processing and 
 
 See <a href="https://pkg.go.dev/github.com/transloadit/go-sdk">Godoc</a> for full API documentation.
 
+## Contributing
+
+`make api-coverage` shows which public API endpoints the SDK supports and which it does not, and fails when that differs from `fixtures/api_coverage.txt`. It downloads the public [API document](https://api2.transloadit.com/openapi.json) unless `TRANSLOADIT_OPENAPI` holds the path of a local copy. It is not part of `make test`. After an intended change, run `make update-api-coverage` and commit the result.
+
 ## License
 
 [MIT Licensed](LICENSE)
