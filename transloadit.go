@@ -156,6 +156,29 @@ func (client *Client) doRequest(req *http.Request, result interface{}) error {
 	return nil
 }
 
+// pathSegment escapes an ID so that it is sent as exactly one segment of a
+// request path. The API matches the raw path, so every character that RFC 3986
+// allows in a segment is kept as it is, unlike with url.PathEscape. HTTP clients
+// normalize "." and "..", also when they are percent-encoded, so these cannot be
+// sent as an ID.
+func pathSegment(id string) (string, error) {
+	switch strings.Replace(strings.ToLower(id), "%2e", ".", -1) {
+	case "", ".", "..":
+		return "", fmt.Errorf("transloadit: invalid ID %q", id)
+	}
+
+	var segment strings.Builder
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~!$&'()*+,;=:@", c) >= 0 {
+			segment.WriteByte(c)
+		} else {
+			fmt.Fprintf(&segment, "%%%02X", c)
+		}
+	}
+	return segment.String(), nil
+}
+
 func (client *Client) request(ctx context.Context, method string, path string, content map[string]interface{}, result interface{}) error {
 	uri := path
 	// Don't add host for absolute urls

@@ -39,11 +39,15 @@ func (client *Client) ListNotifications(ctx context.Context, options *ListOption
 // If notifyURL is not empty it will override the notify URL used in the
 // assembly instructions.
 func (client *Client) ReplayNotification(ctx context.Context, assemblyID string, notifyURL string) error {
+	segment, err := pathSegment(assemblyID)
+	if err != nil {
+		return err
+	}
 	params := make(map[string]interface{})
 
 	if notifyURL != "" {
 		params["notify_url"] = notifyURL
 	}
 
-	return client.request(ctx, "POST", "assembly_notifications/"+assemblyID+"/replay", params, nil)
+	return client.request(ctx, "POST", "assembly_notifications/"+segment+"/replay", params, nil)
 }

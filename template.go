@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // Template contains details about a single template.
@@ -177,23 +178,51 @@ func (client *Client) CreateTemplate(ctx context.Context, template Template) (st
 	return template.ID, nil
 }
 
+// templatePath returns the path of a Template below templates/. The builtin/
+// prefix of Builtin Templates, such as builtin/encode-hls-video@latest, keeps
+// its slash. The rest, or any other ID, is sent as one segment.
+func templatePath(templateID string) (string, error) {
+	const builtin = "builtin/"
+	if !strings.HasPrefix(templateID, builtin) {
+		return pathSegment(templateID)
+	}
+	segment, err := pathSegment(templateID[len(builtin):])
+	if err != nil {
+		return "", err
+	}
+	return builtin + segment, nil
+}
+
 // GetTemplate will retrieve details about the template associated with the
 // provided template ID.
 func (client *Client) GetTemplate(ctx context.Context, templateID string) (template Template, err error) {
-	err = client.request(ctx, "GET", "templates/"+templateID, nil, &template)
+	path, err := templatePath(templateID)
+	if err != nil {
+		return template, err
+	}
+	err = client.request(ctx, "GET", "templates/"+path, nil, &template)
 	return template, err
 }
 
 // DeleteTemplate will delete the template associated with the provided
 // template ID.
 func (client *Client) DeleteTemplate(ctx context.Context, templateID string) error {
-	return client.request(ctx, "DELETE", "templates/"+templateID, nil, nil)
+	path, err := templatePath(templateID)
+	if err != nil {
+		return err
+	}
+	return client.request(ctx, "DELETE", "templates/"+path, nil, nil)
 }
 
 // UpdateTemplate will update the template associated with the provided
 // template ID to match the new name and  new content. Please be aware that you
 // are not able to change a template's ID.
 func (client *Client) UpdateTemplate(ctx context.Context, templateID string, newTemplate Template) error {
+	path, err := templatePath(templateID)
+	if err != nil {
+		return err
+	}
+
 	// Create signature
 	content := map[string]interface{}{
 		"name":     newTemplate.Name,
@@ -205,7 +234,7 @@ func (client *Client) UpdateTemplate(ctx context.Context, templateID string, new
 		content["require_signature_auth"] = 0
 	}
 
-	return client.request(ctx, "PUT", "templates/"+templateID, content, nil)
+	return client.request(ctx, "PUT", "templates/"+path, content, nil)
 }
 
 // ListTemplates will retrieve all templates matching the criteria.
