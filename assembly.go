@@ -2,12 +2,16 @@ package transloadit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -306,12 +310,68 @@ func (assembly *Assembly) makeRequest(ctx context.Context, client *Client) (*htt
 	return req, nil
 }
 
+var (
+	transloaditAssemblyURL = regexp.MustCompile(`\Ahttps?://api2(?:[-.]([a-z0-9-]+))?\.transloadit\.com(/assemblies/[a-z0-9]{32})\z`)
+	assemblyPath           = regexp.MustCompile(`\A/assemblies/[a-z0-9]{32}\z`)
+)
+
+// checkAssemblyURL returns the address to use for an Assembly URL. It accepts
+// Assemblies on Transloadit's API hosts, always using HTTPS, and on the scheme,
+// host and port of the configured endpoint, with or without its base path.
+func (client *Client) checkAssemblyURL(assemblyURL string) (string, error) {
+	if match := transloaditAssemblyURL.FindStringSubmatch(assemblyURL); match != nil {
+		host := "api2"
+		if name := match[1]; name != "" {
+			// The certificate covers api2-<name>, but not api2.<name>.
+			host += "-" + name
+		}
+		return "https://" + host + ".transloadit.com" + match[2], nil
+	}
+
+	endpoint, err := url.Parse(client.config.Endpoint)
+	if err == nil && endpoint.Scheme != "" && endpoint.Host != "" {
+		origin := endpoint.Scheme + "://" + endpoint.Host
+		for _, base := range []string{origin, origin + strings.TrimRight(endpoint.EscapedPath(), "/")} {
+			path := strings.TrimPrefix(assemblyURL, base)
+			if path != assemblyURL && assemblyPath.MatchString(path) {
+				return base + path, nil
+			}
+		}
+	}
+
+	return "", errors.New("transloadit: invalid Assembly URL")
+}
+
+// assemblyRequest sends a request to a checked Assembly URL, followed by the
+// given suffix. It does not follow redirects to another scheme, host or port.
+func (client *Client) assemblyRequest(ctx context.Context, method string, assemblyURL string, suffix string, content map[string]interface{}, result interface{}) error {
+	checkedURL, err := client.checkAssemblyURL(assemblyURL)
+	if err != nil {
+		return err
+	}
+
+	httpClient := *client.httpClient
+	httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+			return errors.New("transloadit: Assembly URL redirects to another host")
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	assemblyClient := *client
+	assemblyClient.httpClient = &httpClient
+
+	return assemblyClient.request(ctx, method, checkedURL+suffix, content, result)
+}
+
 // GetAssembly fetches the full assembly status from the provided URL.
 // The assembly URL must be absolute, for example:
 // https://api2-amberly.transloadit.com/assemblies/15a6b3701d3811e78d7bfba4db1b053e
 func (client *Client) GetAssembly(ctx context.Context, assemblyURL string) (*AssemblyInfo, error) {
 	var info AssemblyInfo
-	err := client.request(ctx, "GET", assemblyURL, nil, &info)
+	err := client.assemblyRequest(ctx, "GET", assemblyURL, "", nil, &info)
 
 	return &info, err
 }
@@ -323,7 +383,7 @@ func (client *Client) GetAssembly(ctx context.Context, assemblyURL string) (*Ass
 // https://api2-amberly.transloadit.com/assemblies/15a6b3701d3811e78d7bfba4db1b053e
 func (client *Client) CancelAssembly(ctx context.Context, assemblyURL string) (*AssemblyInfo, error) {
 	var info AssemblyInfo
-	err := client.request(ctx, "DELETE", assemblyURL, nil, &info)
+	err := client.assemblyRequest(ctx, "DELETE", assemblyURL, "", nil, &info)
 
 	return &info, err
 }
@@ -363,7 +423,7 @@ func (client *Client) StartAssemblyReplay(ctx context.Context, assembly Assembly
 	}
 
 	var info AssemblyInfo
-	err := client.request(ctx, "POST", assembly.assemblyURL+"/replay", options, &info)
+	err := client.assemblyRequest(ctx, "POST", assembly.assemblyURL, "/replay", options, &info)
 	if err != nil {
 		return nil, err
 	}

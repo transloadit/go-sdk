@@ -47,7 +47,7 @@ func TestWaitForAssembly_Cancel(t *testing.T) {
 	defer cancel()
 
 	_, err := client.WaitForAssembly(ctx, &AssemblyInfo{
-		AssemblySSLURL: "https://api2.transloadit.com/assemblies/foo",
+		AssemblySSLURL: "https://api2.transloadit.com/assemblies/15a6b3701d3811e78d7bfba4db1b053e",
 	})
 
 	// Go 1.8 and Go 1.7 have different error messages if a request get canceled.
