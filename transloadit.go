@@ -131,7 +131,7 @@ func (client *Client) doRequest(req *http.Request, result interface{}) error {
 
 	res, err := client.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed execute http request: %s", err)
+		return fmt.Errorf("failed execute http request: %w", err)
 	}
 	defer res.Body.Close()
 
