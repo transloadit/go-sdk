@@ -253,7 +253,7 @@ func (assembly *Assembly) AddStep(name string, details map[string]interface{}) {
 //		panic(err)
 //	}
 func (client *Client) StartAssembly(ctx context.Context, assembly Assembly) (*AssemblyInfo, error) {
-	req, filesSent, err := assembly.makeRequest(ctx, client)
+	req, bodySent, err := assembly.makeRequest(ctx, client)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create assembly request: %s", err)
 	}
@@ -271,16 +271,17 @@ func (client *Client) StartAssembly(ctx context.Context, assembly Assembly) (*As
 	}
 
 	// The API can respond before it received the entire body. The remainder of
-	// the files is not sent in this case.
+	// the files is not sent in this case. Closing the body ends a pending write,
+	// so the result is available as soon as the current read returns.
+	req.Body.Close()
 	select {
-	case err = <-filesSent:
-		if err != nil {
-			return &info, err
-		}
-	default:
+	case err = <-bodySent:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if errors.Is(err, io.ErrClosedPipe) {
 		return &info, errors.New("received a response before all files were uploaded")
 	}
-
 	return &info, err
 }
 
@@ -310,13 +311,15 @@ func (assembly *Assembly) makeRequest(ctx context.Context, client *Client) (*htt
 
 	params, signature, err := client.sign(options)
 	if err != nil {
+		for _, reader := range assembly.readers {
+			reader.Reader.Close()
+		}
 		return nil, nil, fmt.Errorf("unable to create upload request: %s", err)
 	}
 
-	// Receives the result of writing the fields and files. It is available
-	// before the closing boundary is sent, so also before the server can have
-	// received a complete body.
-	filesSent := make(chan error, 1)
+	// Receives the result of writing the entire body, including the closing
+	// boundary.
+	bodySent := make(chan error, 1)
 
 	// All writes to the multipart.Writer multiWriter _must_ happen inside this
 	// goroutine because the writer is connected to the HTTP requst using an
@@ -325,10 +328,10 @@ func (assembly *Assembly) makeRequest(ctx context.Context, client *Client) (*htt
 	// the writes and reads must not occur sequentially but in parallel.
 	go func() {
 		err := assembly.writeBody(multiWriter, params, signature)
-		filesSent <- err
 		if err == nil {
 			err = multiWriter.Close()
 		}
+		bodySent <- err
 		// A non-nil error aborts the HTTP request, so the server can't mistake
 		// the body for a complete one.
 		bodyWriter.CloseWithError(err)
@@ -344,7 +347,7 @@ func (assembly *Assembly) makeRequest(ctx context.Context, client *Client) (*htt
 	req = req.WithContext(ctx)
 	req.Header.Set("Content-Type", multiWriter.FormDataContentType())
 
-	return req, filesSent, nil
+	return req, bodySent, nil
 }
 
 // writeBody writes the fields and files, but not the closing boundary. It

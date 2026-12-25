@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/ioutil"
 	"net/http"
@@ -206,4 +207,43 @@ func TestStartAssemblyInvalidEndpoint(t *testing.T) {
 		t.Error("expected an error")
 	}
 	expectUploadsEnded(t, file)
+}
+
+func TestStartAssemblyInvalidField(t *testing.T) {
+	client := NewClient(Config{AuthKey: "test-key", AuthSecret: "test-secret"})
+	file := newTestUpload(strings.NewReader("content"))
+	assembly := NewAssembly()
+	assembly.Fields = map[string]interface{}{"invalid": func() {}}
+	assembly.AddReader("file", "file.bin", file)
+	if _, err := client.StartAssembly(context.Background(), assembly); err == nil {
+		t.Error("expected an error")
+	}
+	expectUploadsEnded(t, file)
+}
+
+// The server answers and disconnects while the last file is still being read.
+func TestStartAssemblyResponseBeforeEnd(t *testing.T) {
+	client := newUploadServer(t, false, func(w http.ResponseWriter, r *http.Request) {
+		// Unlike a normal response, this does not wait for a small body.
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		body := `{"ok":"ASSEMBLY_EXECUTING"}`
+		fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+	})
+	release := make(chan struct{})
+	time.AfterFunc(200*time.Millisecond, func() { close(release) })
+	slow := newTestUpload(io.MultiReader(strings.NewReader("content"), readerFunc(func([]byte) (int, error) {
+		<-release
+		return 0, io.EOF
+	})))
+	assembly := NewAssembly()
+	assembly.AddReader("slow", "slow.bin", slow)
+	if _, err := client.StartAssembly(context.Background(), assembly); err == nil {
+		t.Error("expected an error for the incomplete upload")
+	}
+	expectUploadsEnded(t, slow)
 }
