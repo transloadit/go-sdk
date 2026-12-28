@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.8.0
+
+- If reading a file failed halfway, the SDK could upload an incomplete file without an error. `StartAssembly` now returns the read error, so it can return an error where it returned none before. It also closes all files and no longer prints upload errors to the console.
+- `ParseNotification` checks the signature of a notification from Transloadit and returns its content as a `NotificationStatus`.
+- `CreateBearerToken` requests a short-lived access token, with an optional scope and audience.
+- `AssemblyInfo` has new fields for warnings, for example about a trimmed or watermarked file, and for the region, stream addresses and details of a failed command.
+- The new optional `ClientName` in `Config` lets a tool that is built on the SDK send its own name and version to Transloadit.
+
+`AssemblyInfo` and `Config` have new fields. If your code creates them without field names, add the names.
+
+[Full changelog from v1.7.1](https://github.com/transloadit/go-sdk/compare/v1.7.1...v1.8.0)
+
 ## v1.7.1
 
 - IDs are now escaped in request addresses. An empty ID, `.` and `..` return an error before a request. Pass IDs unescaped.
