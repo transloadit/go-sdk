@@ -1,4 +1,4 @@
 package transloadit
 
 // Version specifies the version of the Go SDK.
-var Version = "v1.7.1"
+var Version = "v1.8.0"
