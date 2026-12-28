@@ -253,10 +253,12 @@ func (assembly *Assembly) AddStep(name string, details map[string]interface{}) {
 //		panic(err)
 //	}
 func (client *Client) StartAssembly(ctx context.Context, assembly Assembly) (*AssemblyInfo, error) {
-	req, err := assembly.makeRequest(ctx, client)
+	req, bodySent, err := assembly.makeRequest(ctx, client)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create assembly request: %s", err)
 	}
+	// Ensures that the goroutine writing the body can't stay blocked.
+	defer req.Body.Close()
 
 	var info AssemblyInfo
 	// TODO: add context.Context
@@ -268,10 +270,22 @@ func (client *Client) StartAssembly(ctx context.Context, assembly Assembly) (*As
 		return &info, fmt.Errorf("failed to create assembly: %s", info.Error)
 	}
 
+	// The API can respond before it received the entire body. The remainder of
+	// the files is not sent in this case. Closing the body ends a pending write,
+	// so the result is available as soon as the current read returns.
+	req.Body.Close()
+	select {
+	case err = <-bodySent:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if errors.Is(err, io.ErrClosedPipe) {
+		return &info, errors.New("received a response before all files were uploaded")
+	}
 	return &info, err
 }
 
-func (assembly *Assembly) makeRequest(ctx context.Context, client *Client) (*http.Request, error) {
+func (assembly *Assembly) makeRequest(ctx context.Context, client *Client) (*http.Request, <-chan error, error) {
 	// TODO: test with huge files
 	url := client.config.Endpoint + "/assemblies"
 	bodyReader, bodyWriter := io.Pipe()
@@ -297,8 +311,15 @@ func (assembly *Assembly) makeRequest(ctx context.Context, client *Client) (*htt
 
 	params, signature, err := client.sign(options)
 	if err != nil {
-		return nil, fmt.Errorf("unable to create upload request: %s", err)
+		for _, reader := range assembly.readers {
+			reader.Reader.Close()
+		}
+		return nil, nil, fmt.Errorf("unable to create upload request: %s", err)
 	}
+
+	// Receives the result of writing the entire body, including the closing
+	// boundary.
+	bodySent := make(chan error, 1)
 
 	// All writes to the multipart.Writer multiWriter _must_ happen inside this
 	// goroutine because the writer is connected to the HTTP requst using an
@@ -306,42 +327,57 @@ func (assembly *Assembly) makeRequest(ctx context.Context, client *Client) (*htt
 	// a corresponding read is happening from the HTTP request. The gist is that
 	// the writes and reads must not occur sequentially but in parallel.
 	go func() {
-		defer bodyWriter.Close()
-		defer multiWriter.Close()
-		// Add additional keys and values
-
-		if err := multiWriter.WriteField("params", params); err != nil {
-			fmt.Println(fmt.Errorf("unable to write params field: %s", err))
+		err := assembly.writeBody(multiWriter, params, signature)
+		if err == nil {
+			err = multiWriter.Close()
 		}
-		if err := multiWriter.WriteField("signature", signature); err != nil {
-			fmt.Println(fmt.Errorf("unable to write signature field: %s", err))
-		}
-
-		// Add files to upload
-		for _, reader := range assembly.readers {
-			defer reader.Reader.Close()
-
-			part, err := multiWriter.CreateFormFile(reader.Field, reader.Name)
-			if err != nil {
-				fmt.Println(fmt.Errorf("unable to create form field: %s", err))
-			}
-
-			if _, err := io.Copy(part, reader.Reader); err != nil {
-				fmt.Println(fmt.Errorf("unable to create upload request: %s", err))
-			}
-		}
+		bodySent <- err
+		// A non-nil error aborts the HTTP request, so the server can't mistake
+		// the body for a complete one.
+		bodyWriter.CloseWithError(err)
 	}()
 
 	// Create HTTP request
 	req, err := http.NewRequest("POST", url, bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("unable to create upload request: %s", err)
+		bodyReader.Close()
+		return nil, nil, fmt.Errorf("unable to create upload request: %s", err)
 	}
 
 	req = req.WithContext(ctx)
 	req.Header.Set("Content-Type", multiWriter.FormDataContentType())
 
-	return req, nil
+	return req, bodySent, nil
+}
+
+// writeBody writes the fields and files, but not the closing boundary. It
+// closes all files, even if an error occurs.
+func (assembly *Assembly) writeBody(multiWriter *multipart.Writer, params, signature string) error {
+	for _, reader := range assembly.readers {
+		defer reader.Reader.Close()
+	}
+
+	// Add additional keys and values
+	if err := multiWriter.WriteField("params", params); err != nil {
+		return fmt.Errorf("unable to write params field: %w", err)
+	}
+	if err := multiWriter.WriteField("signature", signature); err != nil {
+		return fmt.Errorf("unable to write signature field: %w", err)
+	}
+
+	// Add files to upload
+	for _, reader := range assembly.readers {
+		part, err := multiWriter.CreateFormFile(reader.Field, reader.Name)
+		if err != nil {
+			return fmt.Errorf("unable to create form field: %w", err)
+		}
+
+		if _, err := io.Copy(part, reader.Reader); err != nil {
+			return fmt.Errorf("unable to upload file %q: %w", reader.Name, err)
+		}
+	}
+
+	return nil
 }
 
 var (
