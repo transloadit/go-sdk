@@ -27,6 +27,11 @@ type Config struct {
 	AuthKey    string
 	AuthSecret string
 	Endpoint   string
+
+	// ClientName optionally identifies software that is built on this SDK, for
+	// example "my-tool:1.2.3". It is sent before the SDK version in the
+	// Transloadit-Client header.
+	ClientName string
 }
 
 // DefaultConfig is the recommended base configuration.
@@ -126,8 +131,16 @@ func (client *Client) sign(params map[string]interface{}) (string, string, error
 	return string(contentToSign), signature, nil
 }
 
+func (client *Client) clientHeader() string {
+	header := "go-sdk:" + Version
+	if name := strings.TrimSpace(client.config.ClientName); name != "" {
+		header = name + ", " + header
+	}
+	return header
+}
+
 func (client *Client) doRequest(req *http.Request, result interface{}) error {
-	req.Header.Set("Transloadit-Client", "go-sdk:"+Version)
+	req.Header.Set("Transloadit-Client", client.clientHeader())
 
 	res, err := client.httpClient.Do(req)
 	if err != nil {
