@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.9.0
 
 - When the rate limit is reached, `StartAssembly` and `StartAssemblyReplay` now wait as long as the API asks for and try again, up to 3 times. These calls can therefore take longer than before, often up to a minute more per attempt. Canceling the context ends the wait. If the context's deadline would pass before the wait ends, the error is returned at once.
 - Files are only uploaded again if all of them can be rewound, as files on disk can. Otherwise, the error is returned at once, as before.
