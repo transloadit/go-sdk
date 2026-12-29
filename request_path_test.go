@@ -28,6 +28,9 @@ func TestEscapeIDsInRequestPaths(t *testing.T) {
 		{"UpdateTemplate", "PUT", "/templates/", "", func(client *Client, id string) error {
 			return client.UpdateTemplate(ctx, id, Template{})
 		}},
+		{"SetTemplateRequireSignatureAuth", "PUT", "/templates/", "", func(client *Client, id string) error {
+			return client.SetTemplateRequireSignatureAuth(ctx, id, false)
+		}},
 		{"DeleteTemplate", "DELETE", "/templates/", "", func(client *Client, id string) error {
 			return client.DeleteTemplate(ctx, id)
 		}},

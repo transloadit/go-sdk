@@ -111,7 +111,6 @@ func TestTemplate(t *testing.T) {
 	template.AddStep("bar", map[string]interface{}{})
 	template.AddStep("baz", map[string]interface{}{})
 	template.Content.AdditionalProperties["allow_steps_override"] = true
-	template.RequireSignatureAuth = false
 
 	// Step 3: Update previously created template
 	if err := client.UpdateTemplate(ctx, id, template); err != nil {
@@ -135,19 +134,36 @@ func TestTemplate(t *testing.T) {
 	if _, found := template.Content.Steps["baz"]; !found {
 		t.Error("baz step missing")
 	}
-	if template.RequireSignatureAuth {
-		t.Error("require_signature_auth was not disabled after an update")
+	if !template.RequireSignatureAuth {
+		t.Error("require_signature_auth was changed by an update that did not include it")
 	}
 	if template.Content.AdditionalProperties["allow_steps_override"] != true {
 		t.Error("missing allow_steps_override")
 	}
 
-	// Step 5: Delete template
+	// Step 5: Turn off require_signature_auth and assert that nothing else changed
+	if err := client.SetTemplateRequireSignatureAuth(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if template, err = client.GetTemplate(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if template.RequireSignatureAuth {
+		t.Error("require_signature_auth was not disabled")
+	}
+	if template.Name != newTemplateName {
+		t.Error("template name was changed")
+	}
+	if _, found := template.Content.Steps["bar"]; !found {
+		t.Error("template content was changed")
+	}
+
+	// Step 6: Delete template
 	if err := client.DeleteTemplate(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 
-	// Step 6: Assert template has been deleted
+	// Step 7: Assert template has been deleted
 	_, err = client.GetTemplate(ctx, id)
 	if err.(RequestError).Code != "TEMPLATE_NOT_FOUND" {
 		t.Error("template has not been deleted")

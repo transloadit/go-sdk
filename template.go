@@ -215,25 +215,49 @@ func (client *Client) DeleteTemplate(ctx context.Context, templateID string) err
 }
 
 // UpdateTemplate will update the template associated with the provided
-// template ID to match the new name and  new content. Please be aware that you
-// are not able to change a template's ID.
+// template ID. Only the fields that are set in newTemplate are sent, and the
+// API keeps the current value of every other field:
+//
+//   - An empty Name is not sent.
+//   - Content is not sent if it has neither Steps nor AdditionalProperties.
+//     Otherwise, it replaces the current content as a whole.
+//   - RequireSignatureAuth is only sent if it is true. False leaves the setting
+//     as it is. To turn it off, use Client.SetTemplateRequireSignatureAuth.
+//
+// Please be aware that you are not able to change a template's ID, so
+// newTemplate.ID is ignored.
 func (client *Client) UpdateTemplate(ctx context.Context, templateID string, newTemplate Template) error {
+	content := make(map[string]interface{})
+	if newTemplate.Name != "" {
+		content["name"] = newTemplate.Name
+	}
+	if len(newTemplate.Content.Steps) > 0 || len(newTemplate.Content.AdditionalProperties) > 0 {
+		content["template"] = newTemplate.Content
+	}
+	if newTemplate.RequireSignatureAuth {
+		content["require_signature_auth"] = 1
+	}
+
+	return client.updateTemplate(ctx, templateID, content)
+}
+
+// SetTemplateRequireSignatureAuth will turn the Require Signature setting of the
+// template associated with the provided template ID on or off. The name and the
+// content of the template stay as they are.
+func (client *Client) SetTemplateRequireSignatureAuth(ctx context.Context, templateID string, required bool) error {
+	content := map[string]interface{}{"require_signature_auth": 0}
+	if required {
+		content["require_signature_auth"] = 1
+	}
+
+	return client.updateTemplate(ctx, templateID, content)
+}
+
+func (client *Client) updateTemplate(ctx context.Context, templateID string, content map[string]interface{}) error {
 	path, err := templatePath(templateID)
 	if err != nil {
 		return err
 	}
-
-	// Create signature
-	content := map[string]interface{}{
-		"name":     newTemplate.Name,
-		"template": newTemplate.Content,
-	}
-	if newTemplate.RequireSignatureAuth {
-		content["require_signature_auth"] = 1
-	} else {
-		content["require_signature_auth"] = 0
-	}
-
 	return client.request(ctx, "PUT", "templates/"+path, content, nil)
 }
 
