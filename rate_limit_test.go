@@ -300,7 +300,10 @@ func TestStartAssemblyRateLimitRewindFails(t *testing.T) {
 			file := newSeekableUpload(seekFunc{strings.NewReader("content"), seek})
 			assembly := NewAssembly()
 			assembly.AddReader("file", "file.bin", file)
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+			// Ends a wrong wait. A deadline would hide it, because the error is
+			// then returned before rewinding.
+			ctx, cancel := context.WithCancel(context.Background())
+			defer time.AfterFunc(10*time.Second, cancel).Stop()
 			defer cancel()
 			if _, err := client.StartAssembly(ctx, assembly); err != errRateLimit {
 				t.Errorf("expected the API error, got: %v", err)

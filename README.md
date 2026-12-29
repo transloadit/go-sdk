@@ -71,7 +71,7 @@ func main() {
 
 ### Rate limits
 
-If creating or replaying an Assembly hits the [rate limit](https://transloadit.com/docs/api/rate-limiting/), the SDK waits as long as the API asks for and tries again, up to 3 times. The call can then take several minutes. Use a context with a deadline to limit this, or turn retries off:
+If creating or replaying an Assembly hits the [rate limit](https://transloadit.com/docs/api/rate-limiting/), the SDK waits as long as the API asks for and tries again, up to 3 times. This often takes up to a minute per attempt. Use a context with a deadline to limit this, or turn retries off:
 
 ```go
 options := transloadit.DefaultConfig
