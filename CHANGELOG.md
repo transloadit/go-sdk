@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- When the rate limit is reached, `StartAssembly` and `StartAssemblyReplay` now wait as long as the API asks for and try again, up to 3 times. These calls can therefore take longer than before, often up to a minute more per attempt. Canceling the context ends the wait. If the context's deadline would pass before the wait ends, the error is returned at once.
+- Files are only uploaded again if all of them can be rewound, as files on disk can. Otherwise, the error is returned at once, as before.
+- The new `RateLimitRetries` in `Config` sets the number of retries. Set it to 0 to turn them off. It is 3 in `DefaultConfig`. If you create your own `Config` without `DefaultConfig`, there are no retries unless you set it.
+
+`Config` has a new field. If your code creates it without field names, add the names.
+
 ## v1.8.0
 
 - If reading a file failed halfway, the SDK could upload an incomplete file without an error. `StartAssembly` now returns the read error, so it can return an error where it returned none before. It also closes all files and no longer prints upload errors to the console.

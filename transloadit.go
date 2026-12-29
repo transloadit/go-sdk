@@ -32,11 +32,19 @@ type Config struct {
 	// example "my-tool:1.2.3". It is sent before the SDK version in the
 	// Transloadit-Client header.
 	ClientName string
+
+	// RateLimitRetries is how many times StartAssembly and StartAssemblyReplay
+	// wait and try again when the API answers that the rate limit is reached.
+	// Each wait takes as long as the API asks for, which can be minutes. End it
+	// earlier with the context. DefaultConfig sets this to 3. The zero value
+	// means no retries, so the error is returned at once.
+	RateLimitRetries int
 }
 
 // DefaultConfig is the recommended base configuration.
 var DefaultConfig = Config{
-	Endpoint: "https://api2.transloadit.com",
+	Endpoint:         "https://api2.transloadit.com",
+	RateLimitRetries: 3,
 }
 
 // Client provides an interface to the Transloadit REST API bound to a specific
@@ -159,6 +167,9 @@ func (client *Client) doRequest(req *http.Request, result interface{}) error {
 		var reqErr RequestError
 		if err := json.Unmarshal(body, &reqErr); err != nil {
 			return fmt.Errorf("failed unmarshal http request: %s", err)
+		}
+		if start, ok := result.(*startResponse); ok {
+			start.retryIn = parseRetryIn(body)
 		}
 
 		return reqErr

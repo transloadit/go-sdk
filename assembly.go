@@ -242,6 +242,11 @@ func (assembly *Assembly) AddStep(name string, details map[string]interface{}) {
 // out). It won't wait until the execution has finished and results are
 // available, which can be achieved using WaitForAssembly.
 //
+// If the rate limit is reached, StartAssembly waits and tries again, up to
+// Config.RateLimitRetries times. This is only possible if all files implement
+// io.Seeker and can be rewound to their initial position, as files on disk can.
+// All files get closed, also when an error is returned.
+//
 // When an error is returned you should also check AssemblyInfo.Error for more
 // information about the error sent by the Transloadit API:
 //
@@ -253,21 +258,57 @@ func (assembly *Assembly) AddStep(name string, details map[string]interface{}) {
 //		panic(err)
 //	}
 func (client *Client) StartAssembly(ctx context.Context, assembly Assembly) (*AssemblyInfo, error) {
-	req, bodySent, err := assembly.makeRequest(ctx, client)
+	retries := client.config.RateLimitRetries
+	var positions []int64
+	if retries > 0 {
+		var ok bool
+		if positions, ok = assembly.filePositions(); !ok {
+			retries = 0
+		}
+	}
+
+	for ; retries > 0; retries-- {
+		info, retryIn, written, err := client.uploadAssembly(ctx, &assembly, true)
+		if written == nil {
+			return nil, err
+		}
+		delay, ok := client.rateLimitDelay(ctx, err, retryIn)
+		if !ok {
+			assembly.closeFilesAfter(written)
+			return info, err
+		}
+		if err := assembly.waitForRetry(ctx, delay, written, positions, err); err != nil {
+			assembly.closeFilesAfter(written)
+			return nil, err
+		}
+	}
+
+	info, _, _, err := client.uploadAssembly(ctx, &assembly, false)
+	return info, err
+}
+
+// uploadAssembly makes one attempt to start the assembly. If keepFiles is true,
+// the files stay open and the caller must close them after the returned
+// bodyWrite is done. The bodyWrite is nil if the request can't be created. The
+// files are always closed in this case.
+func (client *Client) uploadAssembly(ctx context.Context, assembly *Assembly, keepFiles bool) (*AssemblyInfo, time.Duration, *bodyWrite, error) {
+	req, written, err := assembly.makeRequest(ctx, client, keepFiles)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create assembly request: %s", err)
+		assembly.closeFiles()
+		return nil, 0, nil, fmt.Errorf("failed to create assembly request: %s", err)
 	}
 	// Ensures that the goroutine writing the body can't stay blocked.
 	defer req.Body.Close()
 
-	var info AssemblyInfo
+	var response startResponse
+	info := &response.AssemblyInfo
 	// TODO: add context.Context
-	if err = client.doRequest(req, &info); err != nil {
-		return nil, err
+	if err = client.doRequest(req, &response); err != nil {
+		return nil, response.retryIn, written, err
 	}
 
 	if info.Error != "" {
-		return &info, fmt.Errorf("failed to create assembly: %s", info.Error)
+		return info, 0, written, fmt.Errorf("failed to create assembly: %s", info.Error)
 	}
 
 	// The API can respond before it received the entire body. The remainder of
@@ -275,17 +316,25 @@ func (client *Client) StartAssembly(ctx context.Context, assembly Assembly) (*As
 	// so the result is available as soon as the current read returns.
 	req.Body.Close()
 	select {
-	case err = <-bodySent:
+	case <-written.done:
+		err = written.err
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
 	if errors.Is(err, io.ErrClosedPipe) {
-		return &info, errors.New("received a response before all files were uploaded")
+		return info, 0, written, errors.New("received a response before all files were uploaded")
 	}
-	return &info, err
+	return info, 0, written, err
 }
 
-func (assembly *Assembly) makeRequest(ctx context.Context, client *Client) (*http.Request, <-chan error, error) {
+// bodyWrite is the result of writing the entire request body, including the
+// closing boundary. err must only be read after done is closed.
+type bodyWrite struct {
+	done chan struct{}
+	err  error
+}
+
+func (assembly *Assembly) makeRequest(ctx context.Context, client *Client, keepFiles bool) (*http.Request, *bodyWrite, error) {
 	// TODO: test with huge files
 	url := client.config.Endpoint + "/assemblies"
 	bodyReader, bodyWriter := io.Pipe()
@@ -311,15 +360,19 @@ func (assembly *Assembly) makeRequest(ctx context.Context, client *Client) (*htt
 
 	params, signature, err := client.sign(options)
 	if err != nil {
-		for _, reader := range assembly.readers {
-			reader.Reader.Close()
-		}
 		return nil, nil, fmt.Errorf("unable to create upload request: %s", err)
 	}
 
-	// Receives the result of writing the entire body, including the closing
-	// boundary.
-	bodySent := make(chan error, 1)
+	// Create HTTP request
+	req, err := http.NewRequest("POST", url, bodyReader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("unable to create upload request: %s", err)
+	}
+
+	req = req.WithContext(ctx)
+	req.Header.Set("Content-Type", multiWriter.FormDataContentType())
+
+	written := &bodyWrite{done: make(chan struct{})}
 
 	// All writes to the multipart.Writer multiWriter _must_ happen inside this
 	// goroutine because the writer is connected to the HTTP requst using an
@@ -327,34 +380,25 @@ func (assembly *Assembly) makeRequest(ctx context.Context, client *Client) (*htt
 	// a corresponding read is happening from the HTTP request. The gist is that
 	// the writes and reads must not occur sequentially but in parallel.
 	go func() {
-		err := assembly.writeBody(multiWriter, params, signature)
+		err := assembly.writeBody(multiWriter, params, signature, keepFiles)
 		if err == nil {
 			err = multiWriter.Close()
 		}
-		bodySent <- err
+		written.err = err
+		close(written.done)
 		// A non-nil error aborts the HTTP request, so the server can't mistake
 		// the body for a complete one.
 		bodyWriter.CloseWithError(err)
 	}()
 
-	// Create HTTP request
-	req, err := http.NewRequest("POST", url, bodyReader)
-	if err != nil {
-		bodyReader.Close()
-		return nil, nil, fmt.Errorf("unable to create upload request: %s", err)
-	}
-
-	req = req.WithContext(ctx)
-	req.Header.Set("Content-Type", multiWriter.FormDataContentType())
-
-	return req, bodySent, nil
+	return req, written, nil
 }
 
 // writeBody writes the fields and files, but not the closing boundary. It
-// closes all files, even if an error occurs.
-func (assembly *Assembly) writeBody(multiWriter *multipart.Writer, params, signature string) error {
-	for _, reader := range assembly.readers {
-		defer reader.Reader.Close()
+// closes all files, even if an error occurs, unless keepFiles is true.
+func (assembly *Assembly) writeBody(multiWriter *multipart.Writer, params, signature string, keepFiles bool) error {
+	if !keepFiles {
+		defer assembly.closeFiles()
 	}
 
 	// Add additional keys and values
@@ -478,7 +522,8 @@ func (assembly *AssemblyReplay) AddStep(name string, details map[string]interfac
 }
 
 // StartAssemblyReplay will instruct the endpoint to replay the entire assembly
-// execution.
+// execution. If the rate limit is reached, it waits and tries again, up to
+// Config.RateLimitRetries times.
 func (client *Client) StartAssemblyReplay(ctx context.Context, assembly AssemblyReplay) (*AssemblyInfo, error) {
 	options := map[string]interface{}{
 		"steps": assembly.steps,
@@ -492,17 +537,34 @@ func (client *Client) StartAssemblyReplay(ctx context.Context, assembly Assembly
 		options["notify_url"] = assembly.NotifyURL
 	}
 
-	var info AssemblyInfo
-	err := client.assemblyRequest(ctx, "POST", assembly.assemblyURL, "/replay", options, &info)
-	if err != nil {
-		return nil, err
+	var response startResponse
+	info := &response.AssemblyInfo
+	for retries := client.config.RateLimitRetries; ; retries-- {
+		err := client.assemblyRequest(ctx, "POST", assembly.assemblyURL, "/replay", options, &response)
+		if err == nil {
+			break
+		}
+		if retries <= 0 {
+			return nil, err
+		}
+		delay, ok := client.rateLimitDelay(ctx, err, response.retryIn)
+		if !ok {
+			return nil, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
 	}
 
 	if info.Error != "" {
-		return &info, fmt.Errorf("failed to start assembly replay: %s", info.Error)
+		return info, fmt.Errorf("failed to start assembly replay: %s", info.Error)
 	}
 
-	return &info, nil
+	return info, nil
 }
 
 // ListAssemblies will fetch all assemblies matching the provided criteria.
