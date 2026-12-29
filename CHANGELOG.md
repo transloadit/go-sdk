@@ -6,7 +6,7 @@
 - Files are only uploaded again if all of them can be rewound, as files on disk can. Otherwise, the error is returned at once, as before.
 - The new `RateLimitRetries` in `Config` sets the number of retries. Set it to 0 to turn them off. It is 3 in `DefaultConfig`. If you create your own `Config` without `DefaultConfig`, there are no retries unless you set it.
 - Updating a Template with the Go SDK could unintentionally turn off Require Signature for that Template if you did not include that field; please check your Templates' signature setting. `UpdateTemplate` now only sends the name, content and `RequireSignatureAuth` if you set them, and everything else stays as it is. To turn the setting off on purpose, call the new `SetTemplateRequireSignatureAuth` with `false`.
-- Signed Smart CDN URLs now work for file names with spaces and parentheses.
+- Signed Smart CDN URLs now work for file names with parentheses and similar characters.
 
 `Config` has a new field. If your code creates it without field names, add the names.
 
