@@ -69,6 +69,19 @@ func main() {
 }
 ```
 
+### Rate limits
+
+If creating or replaying an Assembly hits the [rate limit](https://transloadit.com/docs/api/rate-limiting/), the SDK waits as long as the API asks for and tries again, up to 3 times. The call can then take several minutes. Use a context with a deadline to limit this, or turn retries off:
+
+```go
+options := transloadit.DefaultConfig
+options.RateLimitRetries = 0
+```
+
+A `Config` that is not based on `DefaultConfig` has no retries unless you set `RateLimitRetries`.
+
+Files are only uploaded again if the SDK can rewind all of them. This works for `AddFile`, and for `AddReader` if the reader implements `io.Seeker`. Otherwise, you get the error at once.
+
 ## Example
 
 For fully working examples on how to use templates, non-blocking processing and more, take a look at [`examples/`](https://github.com/transloadit/go-sdk/tree/main/examples).
