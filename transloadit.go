@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 // Config defines the configuration options for a client.
@@ -195,16 +196,22 @@ func pathSegment(id string) (string, error) {
 		return "", fmt.Errorf("transloadit: invalid ID %q", id)
 	}
 
-	var segment strings.Builder
-	for i := 0; i < len(id); i++ {
-		c := id[i]
-		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~!$&'()*+,;=:@", c) >= 0 {
-			segment.WriteByte(c)
+	return percentEncode(id, "-._~!$&'()*+,;=:@"), nil
+}
+
+// percentEncode escapes every byte of s, except for ASCII letters, digits and the
+// characters in keep.
+func percentEncode(s string, keep string) string {
+	var encoded strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte(keep, c) >= 0 {
+			encoded.WriteByte(c)
 		} else {
-			fmt.Fprintf(&segment, "%%%02X", c)
+			fmt.Fprintf(&encoded, "%%%02X", c)
 		}
 	}
-	return segment.String(), nil
+	return encoded.String()
 }
 
 func (client *Client) request(ctx context.Context, method string, path string, content map[string]interface{}, result interface{}) error {
@@ -310,12 +317,37 @@ type SignedSmartCDNUrlOptions struct {
 	ExpiresAt time.Time
 }
 
+// smartCDNPathPart escapes a path part like encodeURIComponent in JavaScript.
+func smartCDNPathPart(s string) string {
+	return percentEncode(s, "-_.!~*'()")
+}
+
+var smartCDNQueryReplacer = strings.NewReplacer("~", "%7E", "%2A", "*")
+
+// smartCDNQueryPart escapes a query key or value like URLSearchParams in
+// JavaScript, which differs from url.QueryEscape for "~" and "*".
+func smartCDNQueryPart(s string) string {
+	return smartCDNQueryReplacer.Replace(url.QueryEscape(s))
+}
+
+// lessUTF16 compares strings by their UTF-16 code units, which is the sort order
+// of URLSearchParams in JavaScript.
+func lessUTF16(a, b string) bool {
+	x, y := utf16.Encode([]rune(a)), utf16.Encode([]rune(b))
+	for i := 0; i < len(x) && i < len(y); i++ {
+		if x[i] != y[i] {
+			return x[i] < y[i]
+		}
+	}
+	return len(x) < len(y)
+}
+
 // CreateSignedSmartCDNUrl constructs a signed Smart CDN URL.
 // See https://transloadit.com/docs/topics/signature-authentication/#smart-cdn
 func (client *Client) CreateSignedSmartCDNUrl(opts SignedSmartCDNUrlOptions) string {
-	workspaceSlug := url.PathEscape(opts.Workspace)
-	templateSlug := url.PathEscape(opts.Template)
-	inputField := url.PathEscape(opts.Input)
+	workspaceSlug := smartCDNPathPart(opts.Workspace)
+	templateSlug := smartCDNPathPart(opts.Template)
+	inputField := smartCDNPathPart(opts.Input)
 
 	var expiresAt int64
 	if !opts.ExpiresAt.IsZero() {
@@ -337,12 +369,14 @@ func (client *Client) CreateSignedSmartCDNUrl(opts SignedSmartCDNUrlOptions) str
 	for k := range queryParams {
 		queryParamsKeys = append(queryParamsKeys, k)
 	}
-	sort.Strings(queryParamsKeys)
+	sort.Slice(queryParamsKeys, func(i, j int) bool {
+		return lessUTF16(queryParamsKeys[i], queryParamsKeys[j])
+	})
 
 	var queryParts []string
 	for _, k := range queryParamsKeys {
 		for _, v := range queryParams[k] {
-			queryParts = append(queryParts, url.QueryEscape(k)+"="+url.QueryEscape(v))
+			queryParts = append(queryParts, smartCDNQueryPart(k)+"="+smartCDNQueryPart(v))
 		}
 	}
 	queryString := strings.Join(queryParts, "&")
