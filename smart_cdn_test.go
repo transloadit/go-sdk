@@ -110,3 +110,22 @@ func TestCreateSignedSmartCDNUrlSpecialCharacters(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateSignedSmartCDNUrlInvalidUTF8KeysAreStable(t *testing.T) {
+	t.Parallel()
+
+	client := NewClient(Config{AuthKey: "foo_key", AuthSecret: "foo_secret"})
+	opts := SignedSmartCDNUrlOptions{
+		Workspace: "foo_workspace",
+		Template:  "foo_template",
+		Input:     "a.jpg",
+		URLParams: url.Values{"\xfd": {"1"}, "\xfe": {"2"}, "\xff": {"3"}},
+		ExpiresAt: time.Unix(1714525200, 0),
+	}
+	want := client.CreateSignedSmartCDNUrl(opts)
+	for i := 0; i < 50; i++ {
+		if got := client.CreateSignedSmartCDNUrl(opts); got != want {
+			t.Fatalf("got %s, want %s", got, want)
+		}
+	}
+}

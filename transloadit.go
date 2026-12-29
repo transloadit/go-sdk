@@ -339,7 +339,11 @@ func lessUTF16(a, b string) bool {
 			return x[i] < y[i]
 		}
 	}
-	return len(x) < len(y)
+	if len(x) != len(y) {
+		return len(x) < len(y)
+	}
+	// Invalid UTF-8 can encode to the same units. Compare the bytes to keep the order stable.
+	return a < b
 }
 
 // CreateSignedSmartCDNUrl constructs a signed Smart CDN URL.

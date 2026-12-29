@@ -220,7 +220,9 @@ func (client *Client) DeleteTemplate(ctx context.Context, templateID string) err
 //
 //   - An empty Name is not sent.
 //   - Content is not sent if it has neither Steps nor AdditionalProperties.
-//     Otherwise, it replaces the current content as a whole.
+//     Otherwise, it replaces the current content as a whole. NewTemplate starts
+//     with empty content, so empty content can't be told apart from content that
+//     was not set, and UpdateTemplate can't be used to remove all content.
 //   - RequireSignatureAuth is only sent if it is true. False leaves the setting
 //     as it is. To turn it off, use Client.SetTemplateRequireSignatureAuth.
 //
