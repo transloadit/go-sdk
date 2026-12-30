@@ -367,6 +367,7 @@ func (client *Client) CreateSignedSmartCDNUrl(opts SignedSmartCDNUrlOptions) str
 
 	queryParams.Set("auth_key", client.config.AuthKey)
 	queryParams.Set("exp", strconv.FormatInt(expiresAt, 10))
+	queryParams.Del("sig") // Added below.
 
 	// Build query string with sorted keys
 	queryParamsKeys := make([]string, 0, len(queryParams))

@@ -129,3 +129,23 @@ func TestCreateSignedSmartCDNUrlInvalidUTF8KeysAreStable(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateSignedSmartCDNUrlReplacesReservedParams(t *testing.T) {
+	t.Parallel()
+
+	client := NewClient(Config{AuthKey: "foo_key", AuthSecret: "foo_secret"})
+	opts := SignedSmartCDNUrlOptions{
+		Workspace: "foo_workspace",
+		Template:  "foo_template",
+		Input:     "a.jpg",
+		ExpiresAt: time.Unix(1714525200, 0),
+	}
+	want := client.CreateSignedSmartCDNUrl(opts)
+	opts.URLParams = url.Values{"sig": {"x", "y"}, "auth_key": {"x"}, "exp": {"1"}}
+	if got := client.CreateSignedSmartCDNUrl(opts); got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	if got := len(opts.URLParams["sig"]); got != 2 {
+		t.Errorf("the parameters of the caller were changed")
+	}
+}
