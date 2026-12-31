@@ -109,6 +109,9 @@ func NewClient(config Config) Client {
 		panic("failed to create Transloadit client: missing AuthSecret")
 	}
 
+	// Paths are appended with a leading slash.
+	config.Endpoint = strings.TrimRight(config.Endpoint, "/")
+
 	client := Client{
 		config:     config,
 		httpClient: &http.Client{},

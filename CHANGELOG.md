@@ -7,6 +7,7 @@
 - Signed Smart CDN URLs contain one `sig` parameter.
 - Fixed a data race in nonce generation when one Client is shared between goroutines.
 - Network errors no longer include the request URL. It could contain your Auth Key, a signature or an Assembly URL.
+- A trailing slash in `Endpoint` no longer leads to double slashes in request URLs.
 
 ## v1.9.0
 
