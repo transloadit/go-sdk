@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 )
@@ -110,10 +111,29 @@ func NewClient(config Config) Client {
 	client := Client{
 		config:     config,
 		httpClient: &http.Client{},
-		random:     rand.New(rand.NewSource(time.Now().UnixNano())),
+		random:     rand.New(&lockedSource{source: rand.NewSource(time.Now().UnixNano())}),
 	}
 
 	return client
+}
+
+// lockedSource is a rand.Source that is safe for concurrent use, because a Client
+// can be shared between goroutines.
+type lockedSource struct {
+	mutex  sync.Mutex
+	source rand.Source
+}
+
+func (locked *lockedSource) Int63() int64 {
+	locked.mutex.Lock()
+	defer locked.mutex.Unlock()
+	return locked.source.Int63()
+}
+
+func (locked *lockedSource) Seed(seed int64) {
+	locked.mutex.Lock()
+	defer locked.mutex.Unlock()
+	locked.source.Seed(seed)
 }
 
 func (client *Client) hexHMAC(newHash func() hash.Hash, data []byte) string {

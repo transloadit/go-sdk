@@ -5,6 +5,7 @@
 - Updating a Template with the Go SDK could unintentionally turn off Require Signature for that Template if you did not include that field; please check your Templates' signature setting. `UpdateTemplate` now only sends the name, content and `RequireSignatureAuth` if you set them, and everything else stays as it is. Setting `RequireSignatureAuth` to `false` therefore no longer turns the setting off. To do that on purpose, call the new `SetTemplateRequireSignatureAuth` with `false`.
 - Signed Smart CDN URLs now work for file names with parentheses and similar characters.
 - Signed Smart CDN URLs contain one `sig` parameter.
+- Fixed a data race in nonce generation when one Client is shared between goroutines.
 
 ## v1.9.0
 
