@@ -2,6 +2,8 @@ package transloadit
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -92,5 +94,59 @@ func TestWaitForAssemblyIncompleteStatus(t *testing.T) {
 				t.Errorf("got status %v and error %v after %d requests", info, err, requests)
 			}
 		})
+	}
+}
+
+func TestWaitForAssemblyRateLimit(t *testing.T) {
+	t.Parallel()
+	var times []time.Time
+	client := newUploadServer(t, false, func(w http.ResponseWriter, r *http.Request) {
+		times = append(times, time.Now())
+		switch len(times) {
+		case 1:
+			writeRateLimit(w, 429, "1")
+		case 2:
+			writeRateLimit(w, 413, "0")
+		case 3:
+			w.WriteHeader(429)
+			fmt.Fprint(w, `{"error":"ASSEMBLY_STATUS_FETCHING_RATE_LIMIT_REACHED","info":{"retryIn":0}}`)
+		default:
+			fmt.Fprint(w, `{"ok":"ASSEMBLY_COMPLETED","assembly_id":"id"}`)
+		}
+	})
+	info, err := client.WaitForAssembly(context.Background(), &AssemblyInfo{AssemblySSLURL: client.config.Endpoint + testAssemblyPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Ok != "ASSEMBLY_COMPLETED" || len(times) != 4 {
+		t.Fatalf("got %q after %d requests", info.Ok, len(times))
+	}
+	if waited := times[1].Sub(times[0]); waited < 1500*time.Millisecond {
+		t.Errorf("only waited %s", waited)
+	}
+}
+
+func TestWaitForAssemblyRateLimitContext(t *testing.T) {
+	t.Parallel()
+	client := newUploadServer(t, false, func(w http.ResponseWriter, r *http.Request) {
+		writeRateLimit(w, 429, "3000")
+	})
+	assembly := &AssemblyInfo{AssemblySSLURL: client.config.Endpoint + testAssemblyPath}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	if _, err := client.WaitForAssembly(ctx, assembly); !errors.Is(err, context.Canceled) {
+		t.Errorf("expected context cancellation, got: %v", err)
+	}
+
+	// There is no wait when the deadline would pass before its end.
+	ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	began := time.Now()
+	if _, err := client.WaitForAssembly(ctx, assembly); err != errRateLimit {
+		t.Errorf("expected the API error, got: %v", err)
+	}
+	if waited := time.Since(began); waited > 10*time.Second {
+		t.Errorf("waited %s", waited)
 	}
 }

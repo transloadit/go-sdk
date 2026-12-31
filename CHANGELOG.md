@@ -11,6 +11,7 @@
 - An error answer whose `message` is not a text, for example an object, keeps its error code. The message is then the JSON of that value.
 - `StartAssembly` returns an error instead of crashing if a reader passed to `AddReader` is nil.
 - `WaitForAssembly` returns an error if the API answers without an Assembly status, for example with `null` or `{}`. Before, this counted as a finished Assembly.
+- `WaitForAssembly` no longer ends with an error when the rate limit is reached. It waits as long as the API asks for and goes on, until the context ends. If the context's deadline would pass before the wait ends, the error is returned at once.
 
 ## v1.9.0
 

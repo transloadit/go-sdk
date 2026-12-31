@@ -80,6 +80,8 @@ options.RateLimitRetries = 0
 
 A `Config` that is not based on `DefaultConfig` has no retries unless you set `RateLimitRetries`.
 
+`WaitForAssembly` also waits as long as the API asks for, but as often as needed. Use a context with a deadline to limit this.
+
 Files are only uploaded again if the SDK can rewind all of them. This works for `AddFile`, and for `AddReader` if the reader implements `io.Seeker`. Otherwise, you get the error at once.
 
 ## Example

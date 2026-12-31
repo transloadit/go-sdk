@@ -307,7 +307,7 @@ func (client *Client) uploadAssembly(ctx context.Context, assembly *Assembly, ke
 	// Ensures that the goroutine writing the body can't stay blocked.
 	defer req.Body.Close()
 
-	var response startResponse
+	var response assemblyResponse
 	info := &response.AssemblyInfo
 	// TODO: add context.Context
 	if err = client.doRequest(req, &response); err != nil {
@@ -544,7 +544,7 @@ func (client *Client) StartAssemblyReplay(ctx context.Context, assembly Assembly
 		options["notify_url"] = assembly.NotifyURL
 	}
 
-	var response startResponse
+	var response assemblyResponse
 	info := &response.AssemblyInfo
 	for retries := client.config.RateLimitRetries; ; retries-- {
 		err := client.assemblyRequest(ctx, "POST", assembly.assemblyURL, "/replay", options, &response)
@@ -558,12 +558,8 @@ func (client *Client) StartAssemblyReplay(ctx context.Context, assembly Assembly
 		if !ok {
 			return nil, err
 		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
+		if err := sleep(ctx, delay); err != nil {
+			return nil, err
 		}
 	}
 

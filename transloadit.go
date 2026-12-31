@@ -194,8 +194,8 @@ func (client *Client) doRequest(req *http.Request, result interface{}) error {
 		if err := decodeResponse(body, &reqErr); err != nil {
 			return fmt.Errorf("failed unmarshal http request: %s", err)
 		}
-		if start, ok := result.(*startResponse); ok {
-			start.retryIn = parseRetryIn(body)
+		if response, ok := result.(*assemblyResponse); ok {
+			response.retryIn = parseRetryIn(body)
 		}
 
 		return reqErr
