@@ -9,6 +9,7 @@
 - Network errors no longer include the request URL. It could contain your Auth Key, a signature or an Assembly URL.
 - A trailing slash in `Endpoint` no longer leads to double slashes in request URLs.
 - An error answer whose `message` is not a text, for example an object, keeps its error code. The message is then the JSON of that value.
+- `StartAssembly` returns an error instead of crashing if a reader passed to `AddReader` is nil.
 
 ## v1.9.0
 

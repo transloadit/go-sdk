@@ -245,7 +245,7 @@ func (assembly *Assembly) AddStep(name string, details map[string]interface{}) {
 // If the rate limit is reached, StartAssembly waits and tries again, up to
 // Config.RateLimitRetries times. This is only possible if all files implement
 // io.Seeker and can be rewound to their initial position, as files on disk can.
-// All files get closed, also when an error is returned.
+// All files get closed, also when an error is returned. A nil reader is an error.
 //
 // When an error is returned you should also check AssemblyInfo.Error for more
 // information about the error sent by the Transloadit API:
@@ -258,6 +258,13 @@ func (assembly *Assembly) AddStep(name string, details map[string]interface{}) {
 //		panic(err)
 //	}
 func (client *Client) StartAssembly(ctx context.Context, assembly Assembly) (*AssemblyInfo, error) {
+	for _, reader := range assembly.readers {
+		if reader.Reader == nil {
+			assembly.closeFiles()
+			return nil, fmt.Errorf("transloadit: the reader for field %q is nil", reader.Field)
+		}
+	}
+
 	retries := client.config.RateLimitRetries
 	var positions []int64
 	if retries > 0 {

@@ -101,7 +101,9 @@ func (assembly *Assembly) filePositions() ([]int64, bool) {
 
 func (assembly *Assembly) closeFiles() {
 	for _, reader := range assembly.readers {
-		reader.Reader.Close()
+		if reader.Reader != nil {
+			reader.Reader.Close()
+		}
 	}
 }
 
