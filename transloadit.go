@@ -2,6 +2,7 @@
 package transloadit
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	cryptorand "crypto/rand"
@@ -190,7 +191,7 @@ func (client *Client) doRequest(req *http.Request, result interface{}) error {
 
 	if !(res.StatusCode >= 200 && res.StatusCode < 300) {
 		var reqErr RequestError
-		if err := json.Unmarshal(body, &reqErr); err != nil {
+		if err := decodeResponse(body, &reqErr); err != nil {
 			return fmt.Errorf("failed unmarshal http request: %s", err)
 		}
 		if start, ok := result.(*startResponse); ok {
@@ -201,12 +202,51 @@ func (client *Client) doRequest(req *http.Request, result interface{}) error {
 	}
 
 	if result != nil {
-		if err := json.Unmarshal(body, result); err != nil {
+		if err := decodeResponse(body, result); err != nil {
 			return fmt.Errorf("failed unmarshal http request: %s", err)
 		}
 	}
 
 	return nil
+}
+
+// decodeResponse decodes the body of a response into result. If the message is not
+// a string, for example an object with details, its JSON is used as the text, so
+// that the error code next to it is not lost.
+func decodeResponse(body []byte, result interface{}) error {
+	err := json.Unmarshal(body, result)
+	if _, ok := err.(*json.UnmarshalTypeError); !ok {
+		return err
+	}
+
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return err
+	}
+	if text := string(fields["message"]); text == "" || text == "null" || text[0] == '"' {
+		return err // Another field has the wrong type.
+	}
+	// Decoding it first removes escape sequences, which could hide a credential
+	// from the redaction in CreateBearerToken.
+	decoder := json.NewDecoder(bytes.NewReader(fields["message"]))
+	decoder.UseNumber()
+	var message interface{}
+	if err := decoder.Decode(&message); err != nil {
+		return err
+	}
+	var text bytes.Buffer
+	encoder := json.NewEncoder(&text)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(message); err != nil {
+		return err
+	}
+	if fields["message"], err = json.Marshal(strings.TrimSpace(text.String())); err != nil {
+		return err
+	}
+	if body, err = json.Marshal(fields); err != nil {
+		return err
+	}
+	return json.Unmarshal(body, result)
 }
 
 // hideURL removes the address from an error of net/http or net/url, because it can
