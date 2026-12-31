@@ -10,6 +10,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -302,8 +303,9 @@ func hideURL(err error) error {
 		return err
 	}
 	cause := urlErr.Err
-	// A transport can return such an error itself.
-	for nested, ok := cause.(*url.Error); ok; nested, ok = cause.(*url.Error) {
+	// A transport can return such an error itself, also wrapped in another one. The
+	// text of the wrapper is dropped, because it can repeat the address.
+	for nested := (*url.Error)(nil); errors.As(cause, &nested); {
 		cause = nested.Err
 	}
 	return &url.Error{Op: urlErr.Op, URL: "[hidden]", Err: cause}

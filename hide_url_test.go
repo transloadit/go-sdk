@@ -3,6 +3,7 @@ package transloadit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/ioutil"
 	"net"
@@ -199,7 +200,8 @@ func TestNestedNetworkErrorsHideURL(t *testing.T) {
 	client := NewClient(Config{Endpoint: "http://localhost", AuthKey: "test-key", AuthSecret: "test-secret"})
 	client.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		inner := &url.Error{Op: "Get", URL: req.URL.String(), Err: io.ErrUnexpectedEOF}
-		return nil, &url.Error{Op: "Get", URL: req.URL.String(), Err: inner}
+		wrapped := fmt.Errorf("proxy: %w", inner)
+		return nil, &url.Error{Op: "Get", URL: req.URL.String(), Err: wrapped}
 	})
 	_, err := client.GetTemplate(context.Background(), "id")
 	expectNoURL(t, "GetTemplate", err)
