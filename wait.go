@@ -2,6 +2,7 @@ package transloadit
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -18,6 +19,11 @@ func (client *Client) WaitForAssembly(ctx context.Context, assembly *AssemblyInf
 		// Abort polling if the assembly has entered an error state
 		if res.Error != "" {
 			return res, nil
+		}
+
+		// An answer without a status must not be mistaken for a finished Assembly.
+		if res.Ok == "" || res.AssemblyID == "" {
+			return nil, errors.New("transloadit: the API answered without an Assembly status")
 		}
 
 		// The polling is done if the assembly is not uploading or executing anymore.

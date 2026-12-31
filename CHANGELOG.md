@@ -10,6 +10,7 @@
 - A trailing slash in `Endpoint` no longer leads to double slashes in request URLs.
 - An error answer whose `message` is not a text, for example an object, keeps its error code. The message is then the JSON of that value.
 - `StartAssembly` returns an error instead of crashing if a reader passed to `AddReader` is nil.
+- `WaitForAssembly` returns an error if the API answers without an Assembly status, for example with `null` or `{}`. Before, this counted as a finished Assembly.
 
 ## v1.9.0
 

@@ -2,6 +2,8 @@ package transloadit
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -58,5 +60,37 @@ func TestWaitForAssembly_Cancel(t *testing.T) {
 	// Therefore we also accept i/o timeouts as errors here.
 	if !strings.Contains(err.Error(), "context deadline exceeded") && !strings.Contains(err.Error(), "request canceled") && !strings.Contains(err.Error(), "i/o timeout") {
 		t.Fatalf("operation's deadline should be exceeded: %s", err)
+	}
+}
+
+func TestWaitForAssemblyIncompleteStatus(t *testing.T) {
+	t.Parallel()
+	for answer, valid := range map[string]bool{
+		`null`:                         false,
+		`{}`:                           false,
+		`{"assembly_id":"id"}`:         false,
+		`{"ok":"ASSEMBLY_COMPLETED"}`:  false,
+		`{"ok":"","error":""}`:         false,
+		`{"error":"ASSEMBLY_CRASHED"}`: true,
+		`{"ok":"ASSEMBLY_COMPLETED","assembly_id":"id"}`: true,
+		`{"ok":"ASSEMBLY_CANCELED","assembly_id":"id"}`:  true,
+	} {
+		answer, valid := answer, valid
+		t.Run(answer, func(t *testing.T) {
+			t.Parallel()
+			requests := 0
+			client := newUploadServer(t, false, func(w http.ResponseWriter, r *http.Request) {
+				// The status can also become incomplete later on.
+				if requests++; requests == 1 {
+					io.WriteString(w, `{"ok":"ASSEMBLY_EXECUTING","assembly_id":"id"}`)
+					return
+				}
+				io.WriteString(w, answer)
+			})
+			info, err := client.WaitForAssembly(context.Background(), &AssemblyInfo{AssemblySSLURL: client.config.Endpoint + testAssemblyPath})
+			if (err == nil) != valid || (info != nil) != valid || requests != 2 {
+				t.Errorf("got status %v and error %v after %d requests", info, err, requests)
+			}
+		})
 	}
 }

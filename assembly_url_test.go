@@ -50,7 +50,7 @@ func recordRequests(targets *[]string, redirect *string) http.Handler {
 			w.Header().Set("Location", *redirect)
 			w.WriteHeader(http.StatusTemporaryRedirect)
 		}
-		_, _ = io.WriteString(w, `{"ok":"ASSEMBLY_COMPLETED"}`)
+		_, _ = io.WriteString(w, `{"ok":"ASSEMBLY_COMPLETED","assembly_id":"id"}`)
 	})
 }
 
