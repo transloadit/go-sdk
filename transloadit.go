@@ -9,6 +9,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -173,7 +174,7 @@ func (client *Client) doRequest(req *http.Request, result interface{}) error {
 
 	res, err := client.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed execute http request: %w", err)
+		return fmt.Errorf("failed execute http request: %w", hideURL(err))
 	}
 	defer res.Body.Close()
 
@@ -203,6 +204,26 @@ func (client *Client) doRequest(req *http.Request, result interface{}) error {
 	}
 
 	return nil
+}
+
+// hideURL removes the address from an error of net/http or net/url, because it can
+// contain the Auth Key, a signature or an Assembly URL. The cause stays available
+// for errors.Is and errors.As.
+func hideURL(err error) error {
+	urlErr, ok := err.(*url.Error)
+	if !ok {
+		return err
+	}
+	cause := urlErr.Err
+	// A transport can return such an error itself.
+	for nested, ok := cause.(*url.Error); ok; nested, ok = cause.(*url.Error) {
+		cause = nested.Err
+	}
+	// net/http quotes an invalid redirect address in the text of this error.
+	if strings.Contains(cause.Error(), "Location header") {
+		cause = errors.New("missing or invalid Location header in the response")
+	}
+	return &url.Error{Op: urlErr.Op, URL: "[hidden]", Err: cause}
 }
 
 // pathSegment escapes an ID so that it is sent as exactly one segment of a
@@ -264,7 +285,7 @@ func (client *Client) request(ctx context.Context, method string, path string, c
 	}
 	req, err := http.NewRequest(method, uri, body)
 	if err != nil {
-		return fmt.Errorf("request: %s", err)
+		return fmt.Errorf("request: %w", hideURL(err))
 	}
 	req = req.WithContext(ctx)
 
@@ -309,7 +330,7 @@ func (client *Client) listRequest(ctx context.Context, path string, listOptions 
 
 	req, err := http.NewRequest("GET", uri, nil)
 	if err != nil {
-		return fmt.Errorf("request: %s", err)
+		return fmt.Errorf("request: %w", hideURL(err))
 	}
 	req = req.WithContext(ctx)
 

@@ -295,7 +295,7 @@ func (client *Client) uploadAssembly(ctx context.Context, assembly *Assembly, ke
 	req, written, err := assembly.makeRequest(ctx, client, keepFiles)
 	if err != nil {
 		assembly.closeFiles()
-		return nil, 0, nil, fmt.Errorf("failed to create assembly request: %s", err)
+		return nil, 0, nil, fmt.Errorf("failed to create assembly request: %w", err)
 	}
 	// Ensures that the goroutine writing the body can't stay blocked.
 	defer req.Body.Close()
@@ -366,7 +366,7 @@ func (assembly *Assembly) makeRequest(ctx context.Context, client *Client, keepF
 	// Create HTTP request
 	req, err := http.NewRequest("POST", url, bodyReader)
 	if err != nil {
-		return nil, nil, fmt.Errorf("unable to create upload request: %s", err)
+		return nil, nil, fmt.Errorf("unable to create upload request: %w", hideURL(err))
 	}
 
 	req = req.WithContext(ctx)

@@ -39,7 +39,7 @@ func (client *Client) CreateBearerToken(ctx context.Context, options BearerToken
 	endpoint := strings.TrimRight(client.config.Endpoint, "/") + "/token"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return BearerToken{}, err
+		return BearerToken{}, hideURL(err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetBasicAuth(client.config.AuthKey, client.config.AuthSecret)

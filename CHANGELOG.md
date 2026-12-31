@@ -6,6 +6,7 @@
 - Signed Smart CDN URLs now work for file names with parentheses and similar characters.
 - Signed Smart CDN URLs contain one `sig` parameter.
 - Fixed a data race in nonce generation when one Client is shared between goroutines.
+- Network errors no longer include the request URL. It could contain your Auth Key, a signature or an Assembly URL.
 
 ## v1.9.0
 
