@@ -14,7 +14,7 @@ This is a **Go** SDK to make it easy to talk to the [Transloadit](https://transl
 go get github.com/transloadit/go-sdk
 ```
 
-The Go SDK is confirmed to work with Go 1.11 or higher.
+The Go SDK is confirmed to work with Go 1.15 or higher.
 
 ## Usage
 
@@ -39,7 +39,9 @@ func main() {
 	assembly := transloadit.NewAssembly()
 
 	// Add a file to upload
-	assembly.AddFile("image", "/PATH/TO/FILE.jpg")
+	if err := assembly.AddFile("image", "/PATH/TO/FILE.jpg"); err != nil {
+		panic(err)
+	}
 
 	// Add Instructions, e.g. resize image to 75x75px
 	assembly.AddStep("resize", map[string]interface{}{
