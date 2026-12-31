@@ -206,6 +206,38 @@ func TestStartAssembly_Template(t *testing.T) {
 	}
 }
 
+func TestStartAssembly_TemplateWithRedirectURL(t *testing.T) {
+	t.Parallel()
+	client := setup(t)
+
+	template := NewTemplate()
+	template.Name = generateTemplateName()
+	template.AddStep("optimize", map[string]interface{}{
+		"robot": "/image/optimize",
+		"use":   ":original",
+	})
+	template.Content.AdditionalProperties["redirect_url"] = "https://example.com/"
+	id, err := client.CreateTemplate(ctx, template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := client.DeleteTemplate(ctx, id); err != nil {
+			t.Errorf("error deleting template %s: %s", id, err)
+		}
+	}()
+
+	assembly := NewAssembly()
+	assembly.TemplateID = id
+	info, err := client.StartAssembly(ctx, assembly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.AssemblyID == "" {
+		t.Fatal("response doesn't contain assembly_id")
+	}
+}
+
 func TestStartAssemblyReplay(t *testing.T) {
 	t.Parallel()
 

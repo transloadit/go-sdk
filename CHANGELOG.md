@@ -13,6 +13,7 @@
 - `WaitForAssembly` returns an error if the API answers without an Assembly status, for example with `null` or `{}`. Before, this counted as a finished Assembly.
 - `WaitForAssembly` no longer ends with an error when the rate limit is reached. It waits as long as the API asks for and goes on, until the context ends. If the context's deadline would pass before the wait ends, the error is returned at once.
 - API calls no longer follow redirects.
+- `StartAssembly` now returns the Assembly status if the Template contains a `redirect_url`. The redirect is not followed.
 
 ## v1.9.0
 

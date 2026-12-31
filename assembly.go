@@ -343,7 +343,9 @@ type bodyWrite struct {
 
 func (assembly *Assembly) makeRequest(ctx context.Context, client *Client, keepFiles bool) (*http.Request, *bodyWrite, error) {
 	// TODO: test with huge files
-	url := client.config.Endpoint + "/assemblies"
+	// Without redirect=false, the API answers with a redirect instead of the status
+	// if the Assembly Instructions or the Template contain a redirect_url.
+	url := client.config.Endpoint + "/assemblies?redirect=false"
 	bodyReader, bodyWriter := io.Pipe()
 	multiWriter := multipart.NewWriter(bodyWriter)
 

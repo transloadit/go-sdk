@@ -157,3 +157,30 @@ func TestLegacyTransportIsCanceled(t *testing.T) {
 		t.Errorf("expected the client to cancel the request, got: %v", err)
 	}
 }
+
+// The API answers with a redirect if the Assembly has a redirect_url, unless the
+// query of the request contains redirect=false.
+func TestStartAssemblyWithRedirectURL(t *testing.T) {
+	t.Parallel()
+	var requests int32
+	client := newRateLimitClient(t, 1, func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(ioutil.Discard, r.Body)
+		// Every attempt needs the query, also after a rate limit.
+		first := atomic.AddInt32(&requests, 1) == 1
+		if r.URL.Path != "/assemblies" || r.URL.RawQuery != "redirect=false" {
+			w.Header().Set("Location", "https://example.com/?assembly_id=id")
+			w.WriteHeader(http.StatusFound)
+		} else if first {
+			writeRateLimit(w, 413, "0")
+			return
+		}
+		io.WriteString(w, `{"ok":"ASSEMBLY_EXECUTING","assembly_id":"id"}`)
+	})
+	info, err := client.StartAssembly(context.Background(), NewAssembly())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := atomic.LoadInt32(&requests); info.AssemblyID != "id" || got != 2 {
+		t.Errorf("got Assembly %q after %d requests", info.AssemblyID, got)
+	}
+}
