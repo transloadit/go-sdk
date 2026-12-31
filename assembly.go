@@ -245,7 +245,7 @@ func (assembly *Assembly) AddStep(name string, details map[string]interface{}) {
 // If the rate limit is reached, StartAssembly waits and tries again, up to
 // Config.RateLimitRetries times. This is only possible if all files implement
 // io.Seeker and can be rewound to their initial position, as files on disk can.
-// All files get closed, also when an error is returned.
+// All files get closed, also when an error is returned. A nil reader is an error.
 //
 // When an error is returned you should also check AssemblyInfo.Error for more
 // information about the error sent by the Transloadit API:
@@ -258,6 +258,13 @@ func (assembly *Assembly) AddStep(name string, details map[string]interface{}) {
 //		panic(err)
 //	}
 func (client *Client) StartAssembly(ctx context.Context, assembly Assembly) (*AssemblyInfo, error) {
+	for _, reader := range assembly.readers {
+		if reader.Reader == nil {
+			assembly.closeFiles()
+			return nil, fmt.Errorf("transloadit: the reader for field %q is nil", reader.Field)
+		}
+	}
+
 	retries := client.config.RateLimitRetries
 	var positions []int64
 	if retries > 0 {
@@ -295,12 +302,12 @@ func (client *Client) uploadAssembly(ctx context.Context, assembly *Assembly, ke
 	req, written, err := assembly.makeRequest(ctx, client, keepFiles)
 	if err != nil {
 		assembly.closeFiles()
-		return nil, 0, nil, fmt.Errorf("failed to create assembly request: %s", err)
+		return nil, 0, nil, fmt.Errorf("failed to create assembly request: %w", err)
 	}
 	// Ensures that the goroutine writing the body can't stay blocked.
 	defer req.Body.Close()
 
-	var response startResponse
+	var response assemblyResponse
 	info := &response.AssemblyInfo
 	// TODO: add context.Context
 	if err = client.doRequest(req, &response); err != nil {
@@ -336,7 +343,9 @@ type bodyWrite struct {
 
 func (assembly *Assembly) makeRequest(ctx context.Context, client *Client, keepFiles bool) (*http.Request, *bodyWrite, error) {
 	// TODO: test with huge files
-	url := client.config.Endpoint + "/assemblies"
+	// Without redirect=false, the API answers with a redirect instead of the status
+	// if the Assembly Instructions or the Template contain a redirect_url.
+	url := client.config.Endpoint + "/assemblies?redirect=false"
 	bodyReader, bodyWriter := io.Pipe()
 	multiWriter := multipart.NewWriter(bodyWriter)
 
@@ -366,7 +375,7 @@ func (assembly *Assembly) makeRequest(ctx context.Context, client *Client, keepF
 	// Create HTTP request
 	req, err := http.NewRequest("POST", url, bodyReader)
 	if err != nil {
-		return nil, nil, fmt.Errorf("unable to create upload request: %s", err)
+		return nil, nil, fmt.Errorf("unable to create upload request: %w", hideURL(err))
 	}
 
 	req = req.WithContext(ctx)
@@ -457,27 +466,14 @@ func (client *Client) checkAssemblyURL(assemblyURL string) (string, error) {
 }
 
 // assemblyRequest sends a request to a checked Assembly URL, followed by the
-// given suffix. It does not follow redirects to another scheme, host or port.
+// given suffix.
 func (client *Client) assemblyRequest(ctx context.Context, method string, assemblyURL string, suffix string, content map[string]interface{}, result interface{}) error {
 	checkedURL, err := client.checkAssemblyURL(assemblyURL)
 	if err != nil {
 		return err
 	}
 
-	httpClient := *client.httpClient
-	httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
-			return errors.New("transloadit: Assembly URL redirects to another host")
-		}
-		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
-		}
-		return nil
-	}
-	assemblyClient := *client
-	assemblyClient.httpClient = &httpClient
-
-	return assemblyClient.request(ctx, method, checkedURL+suffix, content, result)
+	return client.request(ctx, method, checkedURL+suffix, content, result)
 }
 
 // GetAssembly fetches the full assembly status from the provided URL.
@@ -537,7 +533,7 @@ func (client *Client) StartAssemblyReplay(ctx context.Context, assembly Assembly
 		options["notify_url"] = assembly.NotifyURL
 	}
 
-	var response startResponse
+	var response assemblyResponse
 	info := &response.AssemblyInfo
 	for retries := client.config.RateLimitRetries; ; retries-- {
 		err := client.assemblyRequest(ctx, "POST", assembly.assemblyURL, "/replay", options, &response)
@@ -551,12 +547,8 @@ func (client *Client) StartAssemblyReplay(ctx context.Context, assembly Assembly
 		if !ok {
 			return nil, err
 		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
+		if err := sleep(ctx, delay); err != nil {
+			return nil, err
 		}
 	}
 

@@ -2,6 +2,7 @@
 package transloadit
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	cryptorand "crypto/rand"
@@ -9,6 +10,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -19,7 +21,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf16"
 )
 
 // Config defines the configuration options for a client.
@@ -106,13 +110,35 @@ func NewClient(config Config) Client {
 		panic("failed to create Transloadit client: missing AuthSecret")
 	}
 
+	// Paths are appended with a leading slash.
+	config.Endpoint = strings.TrimRight(config.Endpoint, "/")
+
 	client := Client{
 		config:     config,
 		httpClient: &http.Client{},
-		random:     rand.New(rand.NewSource(time.Now().UnixNano())),
+		random:     rand.New(&lockedSource{source: rand.NewSource(time.Now().UnixNano())}),
 	}
 
 	return client
+}
+
+// lockedSource is a rand.Source that is safe for concurrent use, because a Client
+// can be shared between goroutines.
+type lockedSource struct {
+	mutex  sync.Mutex
+	source rand.Source
+}
+
+func (locked *lockedSource) Int63() int64 {
+	locked.mutex.Lock()
+	defer locked.mutex.Unlock()
+	return locked.source.Int63()
+}
+
+func (locked *lockedSource) Seed(seed int64) {
+	locked.mutex.Lock()
+	defer locked.mutex.Unlock()
+	locked.source.Seed(seed)
 }
 
 func (client *Client) hexHMAC(newHash func() hash.Hash, data []byte) string {
@@ -147,14 +173,59 @@ func (client *Client) clientHeader() string {
 	return header
 }
 
+func isRedirect(status int) bool { return status >= 300 && status < 400 }
+
+// redirectTransport replaces the address of a redirect. An http.Client parses it
+// before it calls CheckRedirect. If it is missing or invalid, the client returns
+// an error without the status, which can contain the address.
+type redirectTransport struct {
+	base http.RoundTripper // nil means http.DefaultTransport.
+}
+
+func (transport redirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := transport.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	res, err := base.RoundTrip(req)
+	if err != nil || !isRedirect(res.StatusCode) {
+		return res, err
+	}
+	redirect := *res
+	redirect.Header = make(http.Header, len(res.Header)+1)
+	for name, values := range res.Header {
+		redirect.Header[name] = values
+	}
+	redirect.Header.Set("Location", "/")
+	return &redirect, nil
+}
+
+// CancelRequest forwards a timeout to transports that only support this
+// deprecated method.
+func (transport redirectTransport) CancelRequest(req *http.Request) {
+	if base, ok := transport.base.(interface{ CancelRequest(*http.Request) }); ok {
+		base.CancelRequest(req)
+	}
+}
+
 func (client *Client) doRequest(req *http.Request, result interface{}) error {
 	req.Header.Set("Transloadit-Client", client.clientHeader())
 
-	res, err := client.httpClient.Do(req)
+	// Change a copy, because the original can be in use elsewhere.
+	httpClient := *client.httpClient
+	httpClient.Transport = redirectTransport{httpClient.Transport}
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	res, err := httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed execute http request: %w", err)
+		return fmt.Errorf("failed execute http request: %w", hideURL(err))
 	}
 	defer res.Body.Close()
+
+	if isRedirect(res.StatusCode) {
+		return fmt.Errorf("transloadit: unexpected redirect with HTTP status %d", res.StatusCode)
+	}
 
 	// Limit response to 128MB
 	reader := io.LimitReader(res.Body, 128*1024*1024)
@@ -165,23 +236,79 @@ func (client *Client) doRequest(req *http.Request, result interface{}) error {
 
 	if !(res.StatusCode >= 200 && res.StatusCode < 300) {
 		var reqErr RequestError
-		if err := json.Unmarshal(body, &reqErr); err != nil {
+		if err := decodeResponse(body, &reqErr); err != nil {
 			return fmt.Errorf("failed unmarshal http request: %s", err)
 		}
-		if start, ok := result.(*startResponse); ok {
-			start.retryIn = parseRetryIn(body)
+		if response, ok := result.(*assemblyResponse); ok {
+			response.retryIn = parseRetryIn(body)
 		}
 
 		return reqErr
 	}
 
 	if result != nil {
-		if err := json.Unmarshal(body, result); err != nil {
+		if err := decodeResponse(body, result); err != nil {
 			return fmt.Errorf("failed unmarshal http request: %s", err)
 		}
 	}
 
 	return nil
+}
+
+// decodeResponse decodes the body of a response into result. If the message is not
+// a string, for example an object with details, its JSON is used as the text, so
+// that the error code next to it is not lost.
+func decodeResponse(body []byte, result interface{}) error {
+	err := json.Unmarshal(body, result)
+	if _, ok := err.(*json.UnmarshalTypeError); !ok {
+		return err
+	}
+
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return err
+	}
+	if text := string(fields["message"]); text == "" || text == "null" || text[0] == '"' {
+		return err // Another field has the wrong type.
+	}
+	// Decoding it first removes escape sequences, which could hide a credential
+	// from the redaction in CreateBearerToken.
+	decoder := json.NewDecoder(bytes.NewReader(fields["message"]))
+	decoder.UseNumber()
+	var message interface{}
+	if err := decoder.Decode(&message); err != nil {
+		return err
+	}
+	var text bytes.Buffer
+	encoder := json.NewEncoder(&text)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(message); err != nil {
+		return err
+	}
+	if fields["message"], err = json.Marshal(strings.TrimSpace(text.String())); err != nil {
+		return err
+	}
+	if body, err = json.Marshal(fields); err != nil {
+		return err
+	}
+	return json.Unmarshal(body, result)
+}
+
+// hideURL removes the address from an error of net/http or net/url, because it can
+// contain the Auth Key, a signature or an Assembly URL. The cause stays available
+// for errors.Is and errors.As.
+func hideURL(err error) error {
+	urlErr, ok := err.(*url.Error)
+	if !ok {
+		return err
+	}
+	cause := urlErr.Err
+	// A transport can return such an error itself, also wrapped in another one. The
+	// text of the wrapper is dropped, because it can repeat the address.
+	for nested := (*url.Error)(nil); errors.As(cause, &nested); {
+		cause = nested.Err
+	}
+	return &url.Error{Op: urlErr.Op, URL: "[hidden]", Err: cause}
 }
 
 // pathSegment escapes an ID so that it is sent as exactly one segment of a
@@ -195,16 +322,22 @@ func pathSegment(id string) (string, error) {
 		return "", fmt.Errorf("transloadit: invalid ID %q", id)
 	}
 
-	var segment strings.Builder
-	for i := 0; i < len(id); i++ {
-		c := id[i]
-		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~!$&'()*+,;=:@", c) >= 0 {
-			segment.WriteByte(c)
+	return percentEncode(id, "-._~!$&'()*+,;=:@"), nil
+}
+
+// percentEncode escapes every byte of s, except for ASCII letters, digits and the
+// characters in keep.
+func percentEncode(s string, keep string) string {
+	var encoded strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte(keep, c) >= 0 {
+			encoded.WriteByte(c)
 		} else {
-			fmt.Fprintf(&segment, "%%%02X", c)
+			fmt.Fprintf(&encoded, "%%%02X", c)
 		}
 	}
-	return segment.String(), nil
+	return encoded.String()
 }
 
 func (client *Client) request(ctx context.Context, method string, path string, content map[string]interface{}, result interface{}) error {
@@ -237,7 +370,7 @@ func (client *Client) request(ctx context.Context, method string, path string, c
 	}
 	req, err := http.NewRequest(method, uri, body)
 	if err != nil {
-		return fmt.Errorf("request: %s", err)
+		return fmt.Errorf("request: %w", hideURL(err))
 	}
 	req = req.WithContext(ctx)
 
@@ -282,7 +415,7 @@ func (client *Client) listRequest(ctx context.Context, path string, listOptions 
 
 	req, err := http.NewRequest("GET", uri, nil)
 	if err != nil {
-		return fmt.Errorf("request: %s", err)
+		return fmt.Errorf("request: %w", hideURL(err))
 	}
 	req = req.WithContext(ctx)
 
@@ -310,12 +443,41 @@ type SignedSmartCDNUrlOptions struct {
 	ExpiresAt time.Time
 }
 
+// smartCDNPathPart escapes a path part like encodeURIComponent in JavaScript.
+func smartCDNPathPart(s string) string {
+	return percentEncode(s, "-_.!~*'()")
+}
+
+var smartCDNQueryReplacer = strings.NewReplacer("~", "%7E", "%2A", "*")
+
+// smartCDNQueryPart escapes a query key or value like URLSearchParams in
+// JavaScript, which differs from url.QueryEscape for "~" and "*".
+func smartCDNQueryPart(s string) string {
+	return smartCDNQueryReplacer.Replace(url.QueryEscape(s))
+}
+
+// lessUTF16 compares strings by their UTF-16 code units, which is the sort order
+// of URLSearchParams in JavaScript.
+func lessUTF16(a, b string) bool {
+	x, y := utf16.Encode([]rune(a)), utf16.Encode([]rune(b))
+	for i := 0; i < len(x) && i < len(y); i++ {
+		if x[i] != y[i] {
+			return x[i] < y[i]
+		}
+	}
+	if len(x) != len(y) {
+		return len(x) < len(y)
+	}
+	// Invalid UTF-8 can encode to the same units. Compare the bytes to keep the order stable.
+	return a < b
+}
+
 // CreateSignedSmartCDNUrl constructs a signed Smart CDN URL.
 // See https://transloadit.com/docs/topics/signature-authentication/#smart-cdn
 func (client *Client) CreateSignedSmartCDNUrl(opts SignedSmartCDNUrlOptions) string {
-	workspaceSlug := url.PathEscape(opts.Workspace)
-	templateSlug := url.PathEscape(opts.Template)
-	inputField := url.PathEscape(opts.Input)
+	workspaceSlug := smartCDNPathPart(opts.Workspace)
+	templateSlug := smartCDNPathPart(opts.Template)
+	inputField := smartCDNPathPart(opts.Input)
 
 	var expiresAt int64
 	if !opts.ExpiresAt.IsZero() {
@@ -331,18 +493,21 @@ func (client *Client) CreateSignedSmartCDNUrl(opts SignedSmartCDNUrlOptions) str
 
 	queryParams.Set("auth_key", client.config.AuthKey)
 	queryParams.Set("exp", strconv.FormatInt(expiresAt, 10))
+	queryParams.Del("sig") // Added below.
 
 	// Build query string with sorted keys
 	queryParamsKeys := make([]string, 0, len(queryParams))
 	for k := range queryParams {
 		queryParamsKeys = append(queryParamsKeys, k)
 	}
-	sort.Strings(queryParamsKeys)
+	sort.Slice(queryParamsKeys, func(i, j int) bool {
+		return lessUTF16(queryParamsKeys[i], queryParamsKeys[j])
+	})
 
 	var queryParts []string
 	for _, k := range queryParamsKeys {
 		for _, v := range queryParams[k] {
-			queryParts = append(queryParts, url.QueryEscape(k)+"="+url.QueryEscape(v))
+			queryParts = append(queryParts, smartCDNQueryPart(k)+"="+smartCDNQueryPart(v))
 		}
 	}
 	queryString := strings.Join(queryParts, "&")

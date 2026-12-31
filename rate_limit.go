@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// startResponse receives the response to a request which starts an Assembly.
-type startResponse struct {
+// assemblyResponse receives the status of an Assembly.
+type assemblyResponse struct {
 	AssemblyInfo
 
 	// retryIn is set if the API returned an error.
@@ -40,7 +40,12 @@ func (client *Client) rateLimitDelay(ctx context.Context, err error, retryIn tim
 	if reqErr, ok := err.(RequestError); !ok || reqErr.Code != "RATE_LIMIT_REACHED" {
 		return 0, false
 	}
+	return client.retryDelay(ctx, retryIn)
+}
 
+// retryDelay returns how long to wait if the API asks to wait for retryIn. It
+// returns false if the context ends before the wait does.
+func (client *Client) retryDelay(ctx context.Context, retryIn time.Duration) (time.Duration, bool) {
 	// The API rounds the time, so it can be half a second too short. The random
 	// part keeps multiple clients from trying again at the same moment.
 	delay := retryIn + 500*time.Millisecond + time.Duration(client.random.Int63n(int64(time.Second)))
@@ -48,6 +53,18 @@ func (client *Client) rateLimitDelay(ctx context.Context, err error, retryIn tim
 		return 0, false
 	}
 	return delay, true
+}
+
+// sleep waits for the delay. It returns the error of the context if that ends first.
+func sleep(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // waitForRetry waits until the assembly can be uploaded again and rewinds its
@@ -101,7 +118,9 @@ func (assembly *Assembly) filePositions() ([]int64, bool) {
 
 func (assembly *Assembly) closeFiles() {
 	for _, reader := range assembly.readers {
-		reader.Reader.Close()
+		if reader.Reader != nil {
+			reader.Reader.Close()
+		}
 	}
 }
 

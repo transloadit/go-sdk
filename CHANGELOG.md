@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.10.0
+
+- Updating a Template with Go SDK v1.2.0 to v1.9.0 could unintentionally turn off Require Signature for that Template if you did not include that field; please check your Templates' signature setting. `UpdateTemplate` now only sends the name, content and `RequireSignatureAuth` if you set them, and everything else stays as it is. A Template with empty content therefore leaves the current content as it is, so `UpdateTemplate` cannot remove all steps. Setting `RequireSignatureAuth` to `false` therefore no longer turns the setting off. To do that on purpose, call the new `SetTemplateRequireSignatureAuth` with `false`.
+- Signed Smart CDN URLs now work for file names with parentheses and similar characters.
+- Signed Smart CDN URLs contain one `sig` parameter.
+- Fixed a data race in nonce generation when one Client is shared between goroutines.
+- Network errors no longer include the request URL. It could contain your Auth Key, a signature or an Assembly URL.
+- A trailing slash in `Endpoint` no longer leads to double slashes in request URLs.
+- An error answer whose `message` is not a text, for example an object, keeps its error code. The message is then the JSON of that value.
+- `StartAssembly` returns an error instead of crashing if a reader passed to `AddReader` is nil.
+- `WaitForAssembly` returns an error if the API answers without an Assembly status, for example with `null` or `{}`. Before, this counted as a finished Assembly.
+- `WaitForAssembly` no longer ends with an error when the rate limit is reached. It waits as long as the API asks for and goes on, until the context ends. If the context's deadline would pass before the wait ends, the error is returned at once.
+- API calls no longer follow redirects.
+- `StartAssembly` now returns the Assembly status if the Template contains a `redirect_url`. The redirect is not followed.
+
 ## v1.9.0
 
 - When the rate limit is reached, `StartAssembly` and `StartAssemblyReplay` now wait as long as the API asks for and try again, up to 3 times. These calls can therefore take longer than before, often up to a minute more per attempt. Canceling the context ends the wait. If the context's deadline would pass before the wait ends, the error is returned at once.
