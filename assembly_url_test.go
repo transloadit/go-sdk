@@ -38,18 +38,14 @@ var assemblyURLMethods = []struct {
 }
 
 // recordRequests returns a handler that records each raw request target,
-// without its query, and optionally redirects the first request.
-func recordRequests(targets *[]string, redirect *string) http.Handler {
+// without its query.
+func recordRequests(targets *[]string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scheme := "http://"
 		if r.TLS != nil {
 			scheme = "https://"
 		}
 		*targets = append(*targets, r.Method+" "+scheme+r.Host+strings.SplitN(r.RequestURI, "?", 2)[0])
-		if redirect != nil && len(*targets) == 1 {
-			w.Header().Set("Location", *redirect)
-			w.WriteHeader(http.StatusTemporaryRedirect)
-		}
 		_, _ = io.WriteString(w, `{"ok":"ASSEMBLY_COMPLETED","assembly_id":"id"}`)
 	})
 }
@@ -144,7 +140,7 @@ func TestCheckAssemblyURLs(t *testing.T) {
 		t.Run(method.name, func(t *testing.T) {
 			for _, tt := range tests {
 				var targets []string
-				server := httptest.NewUnstartedServer(recordRequests(&targets, nil))
+				server := httptest.NewUnstartedServer(recordRequests(&targets))
 				if strings.HasPrefix(tt.want, "https:") {
 					server.StartTLS()
 				} else {
@@ -163,38 +159,6 @@ func TestCheckAssemblyURLs(t *testing.T) {
 				want := method.method + " " + tt.want + method.suffix
 				if err != nil || len(targets) != 1 || targets[0] != want {
 					t.Errorf("URL %q with endpoint %q: got error %v and requests %q, want %q", tt.url, tt.endpoint, err, targets, want)
-				}
-			}
-		})
-	}
-}
-
-func TestCheckAssemblyURLsRedirects(t *testing.T) {
-	t.Parallel()
-
-	const host = "https://api2-amberly.transloadit.com"
-	for _, method := range assemblyURLMethods {
-		method := method
-		t.Run(method.name, func(t *testing.T) {
-			for location, requests := range map[string]int{
-				host + "/moved":                          2,
-				"/moved":                                 2,
-				"https://example.com" + testAssemblyPath: 1,
-				"https://api2.transloadit.com" + testAssemblyPath:    1,
-				"http://api2-amberly.transloadit.com/moved":          1,
-				"https://api2-amberly.transloadit.com:444/elsewhere": 1,
-			} {
-				location := location
-				var targets []string
-				server := httptest.NewTLSServer(recordRequests(&targets, &location))
-				client := newAssemblyURLClient(server, DefaultConfig.Endpoint)
-				err := method.call(&client, host+testAssemblyPath)
-				server.Close()
-
-				// The error text shows that the client did not try to follow the redirect.
-				refused := err != nil && strings.Contains(err.Error(), "Assembly URL redirects to another host")
-				if len(targets) != requests || refused != (requests == 1) || (err != nil) != refused {
-					t.Errorf("redirect to %q: got error %v and requests %q, want %d requests", location, err, targets, requests)
 				}
 			}
 		})

@@ -464,27 +464,14 @@ func (client *Client) checkAssemblyURL(assemblyURL string) (string, error) {
 }
 
 // assemblyRequest sends a request to a checked Assembly URL, followed by the
-// given suffix. It does not follow redirects to another scheme, host or port.
+// given suffix.
 func (client *Client) assemblyRequest(ctx context.Context, method string, assemblyURL string, suffix string, content map[string]interface{}, result interface{}) error {
 	checkedURL, err := client.checkAssemblyURL(assemblyURL)
 	if err != nil {
 		return err
 	}
 
-	httpClient := *client.httpClient
-	httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
-			return errors.New("transloadit: Assembly URL redirects to another host")
-		}
-		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
-		}
-		return nil
-	}
-	assemblyClient := *client
-	assemblyClient.httpClient = &httpClient
-
-	return assemblyClient.request(ctx, method, checkedURL+suffix, content, result)
+	return client.request(ctx, method, checkedURL+suffix, content, result)
 }
 
 // GetAssembly fetches the full assembly status from the provided URL.

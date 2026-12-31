@@ -10,7 +10,6 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -173,14 +172,59 @@ func (client *Client) clientHeader() string {
 	return header
 }
 
+func isRedirect(status int) bool { return status >= 300 && status < 400 }
+
+// redirectTransport replaces the address of a redirect. An http.Client parses it
+// before it calls CheckRedirect. If it is missing or invalid, the client returns
+// an error without the status, which can contain the address.
+type redirectTransport struct {
+	base http.RoundTripper // nil means http.DefaultTransport.
+}
+
+func (transport redirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := transport.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	res, err := base.RoundTrip(req)
+	if err != nil || !isRedirect(res.StatusCode) {
+		return res, err
+	}
+	redirect := *res
+	redirect.Header = make(http.Header, len(res.Header)+1)
+	for name, values := range res.Header {
+		redirect.Header[name] = values
+	}
+	redirect.Header.Set("Location", "/")
+	return &redirect, nil
+}
+
+// CancelRequest forwards a timeout to transports that only support this
+// deprecated method.
+func (transport redirectTransport) CancelRequest(req *http.Request) {
+	if base, ok := transport.base.(interface{ CancelRequest(*http.Request) }); ok {
+		base.CancelRequest(req)
+	}
+}
+
 func (client *Client) doRequest(req *http.Request, result interface{}) error {
 	req.Header.Set("Transloadit-Client", client.clientHeader())
 
-	res, err := client.httpClient.Do(req)
+	// Change a copy, because the original can be in use elsewhere.
+	httpClient := *client.httpClient
+	httpClient.Transport = redirectTransport{httpClient.Transport}
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	res, err := httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed execute http request: %w", hideURL(err))
 	}
 	defer res.Body.Close()
+
+	if isRedirect(res.StatusCode) {
+		return fmt.Errorf("transloadit: unexpected redirect with HTTP status %d", res.StatusCode)
+	}
 
 	// Limit response to 128MB
 	reader := io.LimitReader(res.Body, 128*1024*1024)
@@ -261,10 +305,6 @@ func hideURL(err error) error {
 	// A transport can return such an error itself.
 	for nested, ok := cause.(*url.Error); ok; nested, ok = cause.(*url.Error) {
 		cause = nested.Err
-	}
-	// net/http quotes an invalid redirect address in the text of this error.
-	if strings.Contains(cause.Error(), "Location header") {
-		cause = errors.New("missing or invalid Location header in the response")
 	}
 	return &url.Error{Op: urlErr.Op, URL: "[hidden]", Err: cause}
 }
