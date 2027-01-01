@@ -94,6 +94,41 @@ func TestParseNotificationMessageTypes(t *testing.T) {
 	}
 }
 
+func TestParseNotificationParentMessageTypes(t *testing.T) {
+	client := NewClient(Config{AuthKey: "test-key", AuthSecret: "test-secret"})
+	for _, tt := range []struct{ message, parent, grandparent, want, wantParent, wantGrandparent string }{
+		{`"text"`, `{"b":1,"a":"<x>"}`, `"old"`, "text", `{"a":"<x>","b":1}`, "old"},
+		{`{"a":1}`, `["a", 1]`, `null`, `{"a":1}`, `["a",1]`, ""},
+		{`null`, `"text"`, `{"secret":"test\u002dsecret"}`, "", "text", `{"secret":"[redacted]"}`},
+	} {
+		payload := `{"error":"SOME_ERROR","message":` + tt.message + `,"parent_assembly_status":{"ok":"PARENT","assembly_id":"parent","message":` + tt.parent +
+			`,"parent_assembly_status":{"error":"GRANDPARENT","message":` + tt.grandparent + `,"parent_assembly_status":null}}}`
+		body := url.Values{"transloadit": {payload}, "signature": {client.hexHMAC(sha1.New, []byte(payload))}}
+		info, err := client.ParseNotification(notificationRequest(body.Encode()), "")
+		if err != nil {
+			t.Errorf("%s: %v", payload, err)
+			continue
+		}
+		if info.Error != "SOME_ERROR" || info.Message != tt.want {
+			t.Errorf("%s: got status %+v", payload, info)
+		}
+		parent := info.ParentAssemblyStatus
+		if parent == nil || parent.Ok != "PARENT" || parent.AssemblyID != "parent" || parent.Message != tt.wantParent {
+			t.Fatalf("%s: got parent status %+v", payload, parent)
+		}
+		if old := parent.ParentAssemblyStatus; old == nil || old.Error != "GRANDPARENT" || old.Message != tt.wantGrandparent || old.ParentAssemblyStatus != nil {
+			t.Errorf("%s: got status %+v of the parent of the parent", payload, old)
+		}
+	}
+
+	// Other fields with a wrong type are still reported.
+	payload := `{"ok":"OK","parent_assembly_status":{"ok":1,"message":{"a":1}}}`
+	body := url.Values{"transloadit": {payload}, "signature": {client.hexHMAC(sha1.New, []byte(payload))}}
+	if _, err := client.ParseNotification(notificationRequest(body.Encode()), ""); err == nil {
+		t.Error("expected an error")
+	}
+}
+
 func TestParseNotificationFiles(t *testing.T) {
 	const payload = `{
 		"ok":"ASSEMBLY_COMPLETED",

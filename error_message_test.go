@@ -77,3 +77,15 @@ func TestBearerTokenErrorObjectIsRedacted(t *testing.T) {
 		t.Errorf("unexpected error: %v", err)
 	}
 }
+
+func TestParentErrorMessageTypes(t *testing.T) {
+	t.Parallel()
+	client := newAnswerClient(t, 200, `{"ok":"ASSEMBLY_COMPLETED","assembly_id":"id","parent_assembly_status":{"error":"SOME_ERROR","message":{"a":1}}}`)
+	info, err := client.GetAssembly(context.Background(), client.config.Endpoint+testAssemblyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parent := info.ParentAssemblyStatus; info.AssemblyID != "id" || parent == nil || parent.Error != "SOME_ERROR" || parent.Message != `{"a":1}` {
+		t.Errorf("got status %+v and parent status %+v", info, parent)
+	}
+}

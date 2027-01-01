@@ -270,35 +270,49 @@ func decodeResponse(body []byte, result interface{}) error {
 	if _, ok := err.(*json.UnmarshalTypeError); !ok {
 		return err
 	}
+	if body, ok := textMessages(body); ok {
+		return json.Unmarshal(body, result)
+	}
+	return err // Another field has the wrong type.
+}
 
+// textMessages replaces a message that is not a string with its JSON as text, also
+// in the status of a parent Assembly. It returns false if there is none.
+func textMessages(body []byte) ([]byte, bool) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(body, &fields) != nil {
-		return err
+		return nil, false
 	}
-	if text := string(fields["message"]); text == "" || text == "null" || text[0] == '"' {
-		return err // Another field has the wrong type.
+	parent, changed := textMessages(fields["parent_assembly_status"])
+	if changed {
+		fields["parent_assembly_status"] = parent
 	}
-	// Decoding it first removes escape sequences, which could hide a credential
-	// from the redaction in CreateBearerToken.
-	decoder := json.NewDecoder(bytes.NewReader(fields["message"]))
-	decoder.UseNumber()
-	var message interface{}
-	if err := decoder.Decode(&message); err != nil {
-		return err
+	if text := string(fields["message"]); text != "" && text != "null" && text[0] != '"' {
+		// Decoding it first removes escape sequences, which could hide a credential
+		// from the redaction in CreateBearerToken and ParseNotification.
+		decoder := json.NewDecoder(bytes.NewReader(fields["message"]))
+		decoder.UseNumber()
+		var message interface{}
+		if decoder.Decode(&message) != nil {
+			return nil, false
+		}
+		var text bytes.Buffer
+		encoder := json.NewEncoder(&text)
+		encoder.SetEscapeHTML(false)
+		if encoder.Encode(message) != nil {
+			return nil, false
+		}
+		encoded, err := json.Marshal(strings.TrimSpace(text.String()))
+		if err != nil {
+			return nil, false
+		}
+		fields["message"], changed = encoded, true
 	}
-	var text bytes.Buffer
-	encoder := json.NewEncoder(&text)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(message); err != nil {
-		return err
+	if !changed {
+		return nil, false
 	}
-	if fields["message"], err = json.Marshal(strings.TrimSpace(text.String())); err != nil {
-		return err
-	}
-	if body, err = json.Marshal(fields); err != nil {
-		return err
-	}
-	return json.Unmarshal(body, result)
+	body, err := json.Marshal(fields)
+	return body, err == nil
 }
 
 // hideURL removes the address from an error of net/http or net/url, because it can

@@ -181,7 +181,9 @@ func (client *Client) ParseNotification(r *http.Request, requiredAlgorithm strin
 	if err != nil {
 		// The message can be an object. Its text must not repeat the Auth Secret.
 		err = decodeResponse(payload, &info)
-		info.Message = strings.Replace(info.Message, client.config.AuthSecret, "[redacted]", -1)
+		for status := &info; status != nil; status = status.ParentAssemblyStatus {
+			status.Message = strings.Replace(status.Message, client.config.AuthSecret, "[redacted]", -1)
+		}
 	}
 	// A status must report exactly one of ok or error.
 	if err != nil || (info.Ok == "") == (info.Error == "") {
