@@ -209,11 +209,18 @@ func (transport redirectTransport) CancelRequest(req *http.Request) {
 }
 
 func (client *Client) doRequest(req *http.Request, result interface{}) error {
+	if response, ok := result.(*assemblyResponse); ok && response.start {
+		return client.doStart(req, response)
+	}
+	return client.send(req, result, client.httpClient.Transport)
+}
+
+func (client *Client) send(req *http.Request, result interface{}, transport http.RoundTripper) error {
 	req.Header.Set("Transloadit-Client", client.clientHeader())
 
 	// Change a copy, because the original can be in use elsewhere.
 	httpClient := *client.httpClient
-	httpClient.Transport = redirectTransport{httpClient.Transport}
+	httpClient.Transport = redirectTransport{transport}
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}

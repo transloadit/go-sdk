@@ -11,6 +11,9 @@ import (
 type assemblyResponse struct {
 	AssemblyInfo
 
+	// start is set by the caller if the request starts an Assembly.
+	start bool
+
 	// retryIn is set if the API returned an error.
 	retryIn time.Duration
 }
