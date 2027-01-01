@@ -177,8 +177,14 @@ func (client *Client) ParseNotification(r *http.Request, requiredAlgorithm strin
 	}
 
 	var info NotificationStatus
+	err = json.Unmarshal(payload, &info)
+	if err != nil {
+		// The message can be an object. Its text must not repeat the Auth Secret.
+		err = decodeResponse(payload, &info)
+		info.Message = strings.Replace(info.Message, client.config.AuthSecret, "[redacted]", -1)
+	}
 	// A status must report exactly one of ok or error.
-	if err := json.Unmarshal(payload, &info); err != nil || (info.Ok == "") == (info.Error == "") {
+	if err != nil || (info.Ok == "") == (info.Error == "") {
 		return nil, errors.New("transloadit: invalid notification status")
 	}
 	return &info, nil
