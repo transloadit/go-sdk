@@ -1,11 +1,13 @@
 package transloadit
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -19,11 +21,12 @@ var apiErrorCode = regexp.MustCompile(`\A[A-Z][A-Z0-9_]*\z`)
 func (client *Client) doStart(req *http.Request, response *assemblyResponse) error {
 	// With GetBody, net/http can repeat a request that the server received.
 	req.GetBody = nil
+	response.AssemblyInfo = AssemblyInfo{} // It can be from an earlier attempt.
 	body := &startBody{ReadCloser: req.Body}
 	req.Body = body
 
 	err := client.send(req, response, newConnectionTransport(client.httpClient.Transport))
-	if err == nil && response.Ok == "" && response.Error == "" {
+	if err == nil && response.Error == "" && (response.Ok == "" || response.AssemblyID == "") {
 		err = errors.New("the API answered without an Assembly status")
 	}
 	if err == nil || body.keepsError(err) {
@@ -39,6 +42,28 @@ func (client *Client) doStart(req *http.Request, response *assemblyResponse) err
 		hint = " (its ID is unknown, so look in your Assembly list)"
 	}
 	return fmt.Errorf("the upload may or may not have reached us — check the Assembly status before starting another%s: %w", hint, err)
+}
+
+// refusalInfo returns the status in the body of an error. An Assembly can exist
+// although the API refused to start it. The Auth Secret is removed from all fields.
+func (client *Client) refusalInfo(body []byte) AssemblyInfo {
+	var info AssemblyInfo
+	text, err := plainJSON(body)
+	if err != nil {
+		return info
+	}
+	secret, err := json.Marshal(client.config.AuthSecret)
+	if err != nil {
+		return info
+	}
+	plainSecret, err := plainJSON(secret)
+	if err != nil {
+		return info
+	}
+	plainSecret = plainSecret[1 : len(plainSecret)-1] // Without the quotes.
+	// If a field has the wrong type, the others are still useful.
+	_ = decodeResponse([]byte(strings.Replace(text, plainSecret, "[redacted]", -1)), &info)
+	return info
 }
 
 // knownInfo returns the status after an error, or nil if it does not even tell

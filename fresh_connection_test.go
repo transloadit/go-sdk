@@ -182,6 +182,10 @@ func TestStartWithoutAnswerIsNotRepeated(t *testing.T) {
 		"empty object":   func(conn net.Conn, reader *bufio.Reader) { readRequest(reader); answer(conn, 200, "{}") },
 		"null":           func(conn net.Conn, reader *bufio.Reader) { readRequest(reader); answer(conn, 200, "null") },
 		"only a message": func(conn net.Conn, reader *bufio.Reader) { readRequest(reader); answer(conn, 200, `{"message":"hi"}`) },
+		"status without an ID": func(conn net.Conn, reader *bufio.Reader) {
+			readRequest(reader)
+			answer(conn, 200, `{"ok":"ASSEMBLY_EXECUTING"}`)
+		},
 		"cut off answer": func(conn net.Conn, reader *bufio.Reader) {
 			readRequest(reader)
 			fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n%s", startedAnswer)

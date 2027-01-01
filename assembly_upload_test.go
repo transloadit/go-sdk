@@ -91,7 +91,7 @@ func TestStartAssemblyUpload(t *testing.T) {
 							t.Errorf("%s: incorrect content, error: %v", field, err)
 						}
 					}
-					io.WriteString(w, `{"ok":"ASSEMBLY_EXECUTING"}`)
+					io.WriteString(w, `{"ok":"ASSEMBLY_EXECUTING","assembly_id":"id"}`)
 				})
 				first, second := newTestUpload(bytes.NewReader(content)), newTestUpload(bytes.NewReader(content))
 				assembly := NewAssembly()
@@ -125,7 +125,7 @@ func TestStartAssemblyReadError(t *testing.T) {
 					default:
 						requests <- ""
 					}
-					io.WriteString(w, `{"ok":"ASSEMBLY_EXECUTING"}`)
+					io.WriteString(w, `{"ok":"ASSEMBLY_EXECUTING","assembly_id":"id"}`)
 				})
 				failing := newTestUpload(io.MultiReader(
 					bytes.NewReader(make([]byte, size)),
@@ -231,7 +231,7 @@ func TestStartAssemblyResponseBeforeEnd(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		body := `{"ok":"ASSEMBLY_EXECUTING"}`
+		body := `{"ok":"ASSEMBLY_EXECUTING","assembly_id":"id"}`
 		fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
 	})
 	release := make(chan struct{})

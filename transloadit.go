@@ -248,6 +248,7 @@ func (client *Client) send(req *http.Request, result interface{}, transport http
 		}
 		if response, ok := result.(*assemblyResponse); ok {
 			response.retryIn = parseRetryIn(body)
+			response.AssemblyInfo = client.refusalInfo(body)
 		}
 
 		return reqErr
@@ -290,19 +291,11 @@ func textMessages(body []byte) ([]byte, bool) {
 	if text := string(fields["message"]); text != "" && text != "null" && text[0] != '"' {
 		// Decoding it first removes escape sequences, which could hide a credential
 		// from the redaction in CreateBearerToken and ParseNotification.
-		decoder := json.NewDecoder(bytes.NewReader(fields["message"]))
-		decoder.UseNumber()
-		var message interface{}
-		if decoder.Decode(&message) != nil {
+		text, err := plainJSON(fields["message"])
+		if err != nil {
 			return nil, false
 		}
-		var text bytes.Buffer
-		encoder := json.NewEncoder(&text)
-		encoder.SetEscapeHTML(false)
-		if encoder.Encode(message) != nil {
-			return nil, false
-		}
-		encoded, err := json.Marshal(strings.TrimSpace(text.String()))
+		encoded, err := json.Marshal(text)
 		if err != nil {
 			return nil, false
 		}
@@ -313,6 +306,21 @@ func textMessages(body []byte) ([]byte, bool) {
 	}
 	body, err := json.Marshal(fields)
 	return body, err == nil
+}
+
+// plainJSON returns the same JSON without unnecessary escape sequences.
+func plainJSON(data []byte) (string, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value interface{}
+	if err := decoder.Decode(&value); err != nil {
+		return "", err
+	}
+	var text bytes.Buffer
+	encoder := json.NewEncoder(&text)
+	encoder.SetEscapeHTML(false)
+	err := encoder.Encode(value)
+	return strings.TrimSpace(text.String()), err
 }
 
 // hideURL removes the address from an error of net/http or net/url, because it can

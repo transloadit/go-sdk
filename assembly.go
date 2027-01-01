@@ -252,6 +252,9 @@ func (assembly *Assembly) AddStep(name string, details map[string]interface{}) {
 // the Assembly status before starting another one. AssemblyInfo is only returned
 // if the ID of the Assembly is known. Otherwise, look in your Assembly list.
 //
+// If the API refuses the Assembly, the error is a RequestError. AssemblyInfo is
+// then also returned if the API sent the ID of an Assembly.
+//
 // When an error is returned you should also check AssemblyInfo.Error for more
 // information about the error sent by the Transloadit API:
 //
@@ -289,9 +292,12 @@ func (client *Client) StartAssembly(ctx context.Context, assembly Assembly) (*As
 			assembly.closeFilesAfter(written)
 			return info, err
 		}
-		if err := assembly.waitForRetry(ctx, delay, written, positions, err); err != nil {
+		if waitErr := assembly.waitForRetry(ctx, delay, written, positions, err); waitErr != nil {
 			assembly.closeFilesAfter(written)
-			return nil, err
+			if waitErr != err {
+				info = nil // The status belongs to the refusal.
+			}
+			return info, waitErr
 		}
 	}
 
@@ -526,6 +532,9 @@ func (assembly *AssemblyReplay) AddStep(name string, details map[string]interfac
 // execution. If the rate limit is reached, it waits and tries again, up to
 // Config.RateLimitRetries times. If the connection fails before the API answers,
 // it does not try again and returns the same error as StartAssembly.
+//
+// If the API refuses the replay, AssemblyInfo is also returned if the API sent an
+// ID. This can be the ID of the original Assembly.
 func (client *Client) StartAssemblyReplay(ctx context.Context, assembly AssemblyReplay) (*AssemblyInfo, error) {
 	options := map[string]interface{}{
 		"steps": assembly.steps,
