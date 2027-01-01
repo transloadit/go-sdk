@@ -209,11 +209,18 @@ func (transport redirectTransport) CancelRequest(req *http.Request) {
 }
 
 func (client *Client) doRequest(req *http.Request, result interface{}) error {
+	if response, ok := result.(*assemblyResponse); ok && response.start {
+		return client.doStart(req, response)
+	}
+	return client.send(req, result, client.httpClient.Transport)
+}
+
+func (client *Client) send(req *http.Request, result interface{}, transport http.RoundTripper) error {
 	req.Header.Set("Transloadit-Client", client.clientHeader())
 
 	// Change a copy, because the original can be in use elsewhere.
 	httpClient := *client.httpClient
-	httpClient.Transport = redirectTransport{httpClient.Transport}
+	httpClient.Transport = redirectTransport{transport}
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -241,6 +248,7 @@ func (client *Client) doRequest(req *http.Request, result interface{}) error {
 		}
 		if response, ok := result.(*assemblyResponse); ok {
 			response.retryIn = parseRetryIn(body)
+			response.AssemblyInfo = client.refusalInfo(body)
 		}
 
 		return reqErr
@@ -263,35 +271,56 @@ func decodeResponse(body []byte, result interface{}) error {
 	if _, ok := err.(*json.UnmarshalTypeError); !ok {
 		return err
 	}
+	if body, ok := textMessages(body); ok {
+		return json.Unmarshal(body, result)
+	}
+	return err // Another field has the wrong type.
+}
 
+// textMessages replaces a message that is not a string with its JSON as text, also
+// in the status of a parent Assembly. It returns false if there is none.
+func textMessages(body []byte) ([]byte, bool) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(body, &fields) != nil {
-		return err
+		return nil, false
 	}
-	if text := string(fields["message"]); text == "" || text == "null" || text[0] == '"' {
-		return err // Another field has the wrong type.
+	parent, changed := textMessages(fields["parent_assembly_status"])
+	if changed {
+		fields["parent_assembly_status"] = parent
 	}
-	// Decoding it first removes escape sequences, which could hide a credential
-	// from the redaction in CreateBearerToken.
-	decoder := json.NewDecoder(bytes.NewReader(fields["message"]))
+	if text := string(fields["message"]); text != "" && text != "null" && text[0] != '"' {
+		// Decoding it first removes escape sequences, which could hide a credential
+		// from the redaction in CreateBearerToken and ParseNotification.
+		text, err := plainJSON(fields["message"])
+		if err != nil {
+			return nil, false
+		}
+		encoded, err := json.Marshal(text)
+		if err != nil {
+			return nil, false
+		}
+		fields["message"], changed = encoded, true
+	}
+	if !changed {
+		return nil, false
+	}
+	body, err := json.Marshal(fields)
+	return body, err == nil
+}
+
+// plainJSON returns the same JSON without unnecessary escape sequences.
+func plainJSON(data []byte) (string, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	var message interface{}
-	if err := decoder.Decode(&message); err != nil {
-		return err
+	var value interface{}
+	if err := decoder.Decode(&value); err != nil {
+		return "", err
 	}
 	var text bytes.Buffer
 	encoder := json.NewEncoder(&text)
 	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(message); err != nil {
-		return err
-	}
-	if fields["message"], err = json.Marshal(strings.TrimSpace(text.String())); err != nil {
-		return err
-	}
-	if body, err = json.Marshal(fields); err != nil {
-		return err
-	}
-	return json.Unmarshal(body, result)
+	err := encoder.Encode(value)
+	return strings.TrimSpace(text.String()), err
 }
 
 // hideURL removes the address from an error of net/http or net/url, because it can

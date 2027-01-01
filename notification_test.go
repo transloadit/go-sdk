@@ -1,6 +1,8 @@
 package transloadit
 
 import (
+	"crypto/sha1"
+	"crypto/sha512"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -55,6 +57,75 @@ func TestParseNotification(t *testing.T) {
 	info, err := client.ParseNotification(notificationRequest(failed.Encode()), "")
 	if err != nil || info.Error != "USER_COMMAND_ERROR" || info.ExitCode == nil || *info.ExitCode != 7 {
 		t.Error("expected a verified Assembly failure")
+	}
+}
+
+func TestParseNotificationMessageTypes(t *testing.T) {
+	client := NewClient(Config{AuthKey: "test-key", AuthSecret: "test-secret"})
+	for _, outcome := range []string{"ok", "error"} {
+		for message, want := range map[string]string{
+			`"text"`:            "text",
+			`"{\"a\":\"<x>\"}"`: `{"a":"<x>"}`,
+			`null`:              "",
+			`{"b":"<x>","a":{"n":12345678901234567890}}`: `{"a":{"n":12345678901234567890},"b":"<x>"}`,
+			`["a", 1]`: `["a",1]`,
+			// The Auth Secret is removed, also if it is escaped.
+			`{"secret":"test\u002dsecret"}`: `{"secret":"[redacted]"}`,
+			// A text stays exactly as it was sent.
+			`"about test-secret"`: "about test-secret",
+		} {
+			payload := `{"` + outcome + `":"SOME_CODE","message":` + message + `,"assembly_id":"id","uploads":[{"original_id":["a"]}]}`
+			body := url.Values{"transloadit": {payload}, "signature": {client.hexHMAC(sha1.New, []byte(payload))}}
+			header := "sha384:" + client.hexHMAC(sha512.New384, []byte(payload))
+			info, err := client.ParseNotification(notificationRequest(body.Encode(), header), "sha384")
+			if err != nil {
+				t.Errorf("%s with message %s: %v", outcome, message, err)
+				continue
+			}
+			code := info.Ok
+			if outcome == "error" {
+				code = info.Error
+			}
+			if code != "SOME_CODE" || info.Message != want || info.AssemblyID != "id" ||
+				len(info.Uploads) != 1 || len(info.Uploads[0].OriginalIDs) != 1 {
+				t.Errorf("%s with message %s: got status %+v", outcome, message, info)
+			}
+		}
+	}
+}
+
+func TestParseNotificationParentMessageTypes(t *testing.T) {
+	client := NewClient(Config{AuthKey: "test-key", AuthSecret: "test-secret"})
+	for _, tt := range []struct{ message, parent, grandparent, want, wantParent, wantGrandparent string }{
+		{`"text"`, `{"b":1,"a":"<x>"}`, `"old"`, "text", `{"a":"<x>","b":1}`, "old"},
+		{`{"a":1}`, `["a", 1]`, `null`, `{"a":1}`, `["a",1]`, ""},
+		{`null`, `"text"`, `{"secret":"test\u002dsecret"}`, "", "text", `{"secret":"[redacted]"}`},
+	} {
+		payload := `{"error":"SOME_ERROR","message":` + tt.message + `,"parent_assembly_status":{"ok":"PARENT","assembly_id":"parent","message":` + tt.parent +
+			`,"parent_assembly_status":{"error":"GRANDPARENT","message":` + tt.grandparent + `,"parent_assembly_status":null}}}`
+		body := url.Values{"transloadit": {payload}, "signature": {client.hexHMAC(sha1.New, []byte(payload))}}
+		info, err := client.ParseNotification(notificationRequest(body.Encode()), "")
+		if err != nil {
+			t.Errorf("%s: %v", payload, err)
+			continue
+		}
+		if info.Error != "SOME_ERROR" || info.Message != tt.want {
+			t.Errorf("%s: got status %+v", payload, info)
+		}
+		parent := info.ParentAssemblyStatus
+		if parent == nil || parent.Ok != "PARENT" || parent.AssemblyID != "parent" || parent.Message != tt.wantParent {
+			t.Fatalf("%s: got parent status %+v", payload, parent)
+		}
+		if old := parent.ParentAssemblyStatus; old == nil || old.Error != "GRANDPARENT" || old.Message != tt.wantGrandparent || old.ParentAssemblyStatus != nil {
+			t.Errorf("%s: got status %+v of the parent of the parent", payload, old)
+		}
+	}
+
+	// Other fields with a wrong type are still reported.
+	payload := `{"ok":"OK","parent_assembly_status":{"ok":1,"message":{"a":1}}}`
+	body := url.Values{"transloadit": {payload}, "signature": {client.hexHMAC(sha1.New, []byte(payload))}}
+	if _, err := client.ParseNotification(notificationRequest(body.Encode()), ""); err == nil {
+		t.Error("expected an error")
 	}
 }
 

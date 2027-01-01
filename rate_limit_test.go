@@ -180,7 +180,7 @@ func TestStartAssemblyReplayRateLimitRetry(t *testing.T) {
 			writeRateLimit(w, 429, "0.5")
 			return
 		}
-		io.WriteString(w, `{"ok":"ASSEMBLY_REPLAYING"}`)
+		io.WriteString(w, `{"ok":"ASSEMBLY_REPLAYING","assembly_id":"id"}`)
 	})
 	replay := NewAssemblyReplay(client.config.Endpoint + "/assemblies/" + strings.Repeat("a", 32))
 	info, err := client.StartAssemblyReplay(context.Background(), replay)

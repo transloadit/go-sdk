@@ -247,6 +247,14 @@ func (assembly *Assembly) AddStep(name string, details map[string]interface{}) {
 // io.Seeker and can be rewound to their initial position, as files on disk can.
 // All files get closed, also when an error is returned. A nil reader is an error.
 //
+// If the connection fails before the API answers, the Assembly may have started
+// or not. StartAssembly never uploads again in this case. The error asks to check
+// the Assembly status before starting another one. AssemblyInfo is only returned
+// if the ID of the Assembly is known. Otherwise, look in your Assembly list.
+//
+// If the API refuses the Assembly, the error is a RequestError. AssemblyInfo is
+// then also returned if the API sent the ID of an Assembly.
+//
 // When an error is returned you should also check AssemblyInfo.Error for more
 // information about the error sent by the Transloadit API:
 //
@@ -284,9 +292,12 @@ func (client *Client) StartAssembly(ctx context.Context, assembly Assembly) (*As
 			assembly.closeFilesAfter(written)
 			return info, err
 		}
-		if err := assembly.waitForRetry(ctx, delay, written, positions, err); err != nil {
+		if waitErr := assembly.waitForRetry(ctx, delay, written, positions, err); waitErr != nil {
 			assembly.closeFilesAfter(written)
-			return nil, err
+			if waitErr != err {
+				info = nil // The status belongs to the refusal.
+			}
+			return info, waitErr
 		}
 	}
 
@@ -307,11 +318,11 @@ func (client *Client) uploadAssembly(ctx context.Context, assembly *Assembly, ke
 	// Ensures that the goroutine writing the body can't stay blocked.
 	defer req.Body.Close()
 
-	var response assemblyResponse
+	response := assemblyResponse{start: true}
 	info := &response.AssemblyInfo
 	// TODO: add context.Context
 	if err = client.doRequest(req, &response); err != nil {
-		return nil, response.retryIn, written, err
+		return response.knownInfo(), response.retryIn, written, err
 	}
 
 	if info.Error != "" {
@@ -519,7 +530,11 @@ func (assembly *AssemblyReplay) AddStep(name string, details map[string]interfac
 
 // StartAssemblyReplay will instruct the endpoint to replay the entire assembly
 // execution. If the rate limit is reached, it waits and tries again, up to
-// Config.RateLimitRetries times.
+// Config.RateLimitRetries times. If the connection fails before the API answers,
+// it does not try again and returns the same error as StartAssembly.
+//
+// If the API refuses the replay, AssemblyInfo is also returned if the API sent an
+// ID. This can be the ID of the original Assembly.
 func (client *Client) StartAssemblyReplay(ctx context.Context, assembly AssemblyReplay) (*AssemblyInfo, error) {
 	options := map[string]interface{}{
 		"steps": assembly.steps,
@@ -533,7 +548,7 @@ func (client *Client) StartAssemblyReplay(ctx context.Context, assembly Assembly
 		options["notify_url"] = assembly.NotifyURL
 	}
 
-	var response assemblyResponse
+	response := assemblyResponse{start: true}
 	info := &response.AssemblyInfo
 	for retries := client.config.RateLimitRetries; ; retries-- {
 		err := client.assemblyRequest(ctx, "POST", assembly.assemblyURL, "/replay", options, &response)
@@ -541,11 +556,11 @@ func (client *Client) StartAssemblyReplay(ctx context.Context, assembly Assembly
 			break
 		}
 		if retries <= 0 {
-			return nil, err
+			return response.knownInfo(), err
 		}
 		delay, ok := client.rateLimitDelay(ctx, err, response.retryIn)
 		if !ok {
-			return nil, err
+			return response.knownInfo(), err
 		}
 		if err := sleep(ctx, delay); err != nil {
 			return nil, err
