@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.11.0
+
+- `StartAssembly` and `StartAssemblyReplay` now use a fresh connection for each start. Before, a start could fail when a proxy or load balancer had closed a connection the SDK reused. This adds a little time to each start.
+- After a dropped connection, `StartAssembly` no longer leaves it unclear whether an Assembly was created. It returns an error asking you to check the Assembly status before starting another, and does not retry by itself. When the Assembly ID is known, it is returned in `AssemblyInfo`.
+- If the API refuses a start, the Assembly ID it returns is now available in `AssemblyInfo`, next to the unchanged error. Code that only checks whether `AssemblyInfo` is nil, and not the error, will now see a value on a refusal.
+- A start answer without an Assembly ID is treated as uncertain rather than as a finished Assembly.
+- Notifications and error answers whose `message` is a structured object, including nested parent Assembly statuses, are now read correctly instead of being dropped.
+
 ## v1.10.0
 
 - Updating a Template with Go SDK v1.2.0 to v1.9.0 could unintentionally turn off Require Signature for that Template if you did not include that field; please check your Templates' signature setting. `UpdateTemplate` now only sends the name, content and `RequireSignatureAuth` if you set them, and everything else stays as it is. A Template with empty content therefore leaves the current content as it is, so `UpdateTemplate` cannot remove all steps. Setting `RequireSignatureAuth` to `false` therefore no longer turns the setting off. To do that on purpose, call the new `SetTemplateRequireSignatureAuth` with `false`.
